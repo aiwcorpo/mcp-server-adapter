@@ -72,6 +72,7 @@ public final class StubForeignServer implements AutoCloseable {
     private volatile List<ObjectNode> tools = List.of();
     private volatile boolean eventStream = true;
     private volatile boolean requireAuthorization = true;
+    private volatile long deleteDelayMillis;
     private volatile Function<Call, Reply> handler = call -> Reply.text("ok");
     private volatile String redirectTo;
     private volatile Stream stream = Stream.NORMAL;
@@ -164,6 +165,11 @@ public final class StubForeignServer implements AutoCloseable {
         return this;
     }
 
+    public StubForeignServer deleteDelayMillis(long value) {
+        this.deleteDelayMillis = value;
+        return this;
+    }
+
     public StubForeignServer callDelayMillis(long value) {
         this.callDelayMillis = value;
         return this;
@@ -238,6 +244,7 @@ public final class StubForeignServer implements AutoCloseable {
         replies.clear();
         deletes.clear();
         callDelayMillis = 0;
+        deleteDelayMillis = 0;
         pageSize = 0;
         callRequiredHeader = null;
         serverRequestMethod = null;
@@ -257,6 +264,13 @@ public final class StubForeignServer implements AutoCloseable {
             String required = exchange.getRequestHeaders().getFirst(requiredHeader);
             if ("DELETE".equals(exchange.getRequestMethod())) {
                 deletes.add(String.valueOf(exchange.getRequestHeaders().getFirst("Mcp-Session-Id")));
+                if (deleteDelayMillis > 0) {
+                    try {
+                        Thread.sleep(deleteDelayMillis);
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
                 exchange.sendResponseHeaders(200, -1);
                 return;
             }

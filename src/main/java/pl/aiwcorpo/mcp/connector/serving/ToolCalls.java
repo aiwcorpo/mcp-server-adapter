@@ -110,7 +110,7 @@ final class ToolCalls {
                 if (!runtime.addressAllowed()) {
                     throw new ForeignCallException(Kind.UNAVAILABLE, Reason.ADDRESS_REFUSED);
                 }
-                JsonNode foreign = runtime.client().callTool(entry.tool().foreignName(), arguments, headers, caller.requestId());
+                JsonNode foreign = runtime.client().callTool(entry.tool().foreignName(), arguments, headers);
                 result = success(ForeignResult.render(foreign, config.schemaLimits().resultMaxChars()));
             }
         } catch (Refused refused) {

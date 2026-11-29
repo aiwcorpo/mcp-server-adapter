@@ -6,6 +6,7 @@ import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.net.InetAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -30,6 +31,8 @@ import pl.aiwcorpo.mcp.connector.address.ForeignUrl;
 import pl.aiwcorpo.mcp.connector.foreign.ForeignCallException.Kind;
 import pl.aiwcorpo.mcp.connector.foreign.ForeignCallException.Reason;
 import tools.jackson.core.JacksonException;
+import tools.jackson.core.StreamReadConstraints;
+import tools.jackson.core.json.JsonFactory;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
@@ -47,7 +50,20 @@ import tools.jackson.databind.node.ObjectNode;
  */
 public class ForeignMcpClient {
 
-    private static final JsonMapper JSON = JsonMapper.builder().build();
+    /** A foreign server may answer with a document that is cheap to send and costly to parse; the parser stops at this many tokens. */
+    private static final int MAX_JSON_TOKENS = 100_000;
+    private static final JsonMapper JSON = JsonMapper.builder(JsonFactory.builder()
+            .streamReadConstraints(StreamReadConstraints.builder().maxTokenCount(MAX_JSON_TOKENS).build()).build()).build();
+    /** The cap of the DELETE that ends a session: the user is not kept waiting for a courtesy. */
+    private static final Duration CLOSE_TIMEOUT = Duration.ofSeconds(2);
+
+    static {
+        // The Host header names the server while the request goes to the address that was checked; the JDK client refuses to send it
+        // unless this is set before its first request. The property is read once, so it is set here and in the container start command.
+        if (System.getProperty("jdk.httpclient.allowRestrictedHeaders") == null) {
+            System.setProperty("jdk.httpclient.allowRestrictedHeaders", "host");
+        }
+    }
     private static final String PROTOCOL_VERSION = "2025-06-18";
         /** What the server puts in these headers is sent back to it, so only visible ASCII of a sane length is accepted. */
     private static final Pattern SESSION_ID = Pattern.compile("^[\\x21-\\x7E]{1,256}$");
@@ -67,6 +83,14 @@ public class ForeignMcpClient {
     private final Duration requestTimeout;
     private final long maxResponseBytes;
     private final AtomicInteger ids = new AtomicInteger();
+    private final AddressPin pin;
+
+    /** The address an operation connects to, chosen and checked at the start of the operation; refuses by throwing {@link ForeignCallException}. */
+    @FunctionalInterface
+    public interface AddressPin {
+
+        InetAddress current();
+    }
 
     /**
      * @param endpoint         the address every request goes to, always the one of the configuration
@@ -74,6 +98,15 @@ public class ForeignMcpClient {
      * @param maxResponseBytes the most one answer may have
      */
     public ForeignMcpClient(HttpClient http, URI endpoint, Duration requestTimeout, long maxResponseBytes) {
+        this(http, endpoint, requestTimeout, maxResponseBytes, null);
+    }
+
+    /**
+     * @param pin when given, every operation sends its requests to the address it returns and names the host of the endpoint in the {@code Host}
+     *            header, so the name is not looked up a second time by the HTTP client between the check and the connection
+     */
+    public ForeignMcpClient(HttpClient http, URI endpoint, Duration requestTimeout, long maxResponseBytes, AddressPin pin) {
+        this.pin = pin;
         this.http = http;
         this.endpoint = endpoint;
         this.requestTimeout = requestTimeout;
@@ -115,10 +148,20 @@ public class ForeignMcpClient {
      * The context decides trust and the host name itself, so no endpoint identification is added on top.
      */
     public static HttpClient httpClient(Duration connectTimeout, javax.net.ssl.SSLContext tls) {
+        return httpClient(connectTimeout, tls, null);
+    }
+
+    /** @param serverName the host name to send in the TLS handshake, for a client whose requests go to an address; null to let the client take it from the URI */
+    public static HttpClient httpClient(Duration connectTimeout, javax.net.ssl.SSLContext tls, String serverName) {
         HttpClient.Builder builder = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER)
                 .version(HttpClient.Version.HTTP_1_1).connectTimeout(connectTimeout);
         if (tls != null) {
             builder.sslContext(tls);
+            if (serverName != null) {
+                javax.net.ssl.SSLParameters parameters = new javax.net.ssl.SSLParameters();
+                parameters.setServerNames(List.of(new javax.net.ssl.SNIHostName(serverName)));
+                builder.sslParameters(parameters);
+            }
         }
         return builder.build();
     }
@@ -149,7 +192,7 @@ public class ForeignMcpClient {
 
     /** One list of the server, page by page up to {@link #MAX_LIST_PAGES} pages and {@link #MAX_LIST_ENTRIES} entries. */
     public List<ObjectNode> list(String method, String key, Map<String, String> headers) {
-        try (Session session = open(headers, null)) {
+        try (Session session = open(headers)) {
             List<ObjectNode> entries = new ArrayList<>();
             String cursor = null;
             for (int page = 1; ; page++) {
@@ -178,13 +221,12 @@ public class ForeignMcpClient {
     /**
      * Calls a tool with the given headers (the one header of the auth template).
      *
-     * @param requestId the platform's request id, passed as {@code X-Request-Id} so a line in the foreign server's log can be tied to the audit event
      * @return the {@code result} of the call
      * @throws ForeignCallException {@code DENIED} when the server answers with an error or an error result, {@code UNAUTHORIZED} when it does not
      *         accept the credential at the transport, {@code UNAVAILABLE} when it cannot be reached or answers nonsense
      */
-    public JsonNode callTool(String name, JsonNode arguments, Map<String, String> headers, String requestId) {
-        try (Session session = open(headers, requestId)) {
+    public JsonNode callTool(String name, JsonNode arguments, Map<String, String> headers) {
+        try (Session session = open(headers)) {
             ObjectNode params = JSON.createObjectNode();
             params.put("name", name);
             params.set("arguments", arguments);
@@ -196,8 +238,8 @@ public class ForeignMcpClient {
         }
     }
 
-    private Session open(Map<String, String> headers, String requestId) {
-        Session session = new Session(headers, requestId);
+    private Session open(Map<String, String> headers) {
+        Session session = new Session(headers);
         try {
             ObjectNode params = JSON.createObjectNode();
             params.put("protocolVersion", PROTOCOL_VERSION);
@@ -222,13 +264,34 @@ public class ForeignMcpClient {
     private final class Session implements AutoCloseable {
 
         private final Map<String, String> headers;
-        private final String requestId;
+        private final URI target;
+        private final String hostHeader;
+        /** One deadline for the whole operation: the handshake, the notification, the request and every answer to the server. */
+        private final long deadline = System.nanoTime() + requestTimeout.toNanos();
         private String sessionId;
         private String protocolVersion;
 
-        Session(Map<String, String> headers, String requestId) {
+        Session(Map<String, String> headers) {
             this.headers = headers;
-            this.requestId = requestId;
+            if (pin == null) {
+                this.target = endpoint;
+                this.hostHeader = null;
+            } else {
+                InetAddress address = pin.current();
+                String host = address.getHostAddress();
+                String literal = address instanceof java.net.Inet6Address ? "[" + host.replaceFirst("%.*$", "") + "]" : host;
+                this.target = URI.create(endpoint.getScheme() + "://" + literal + ":" + endpoint.getPort()
+                        + (endpoint.getRawPath() == null || endpoint.getRawPath().isEmpty() ? "/" : endpoint.getRawPath()));
+                this.hostHeader = endpoint.getRawAuthority();
+            }
+        }
+
+        private Duration remaining() {
+            long left = deadline - System.nanoTime();
+            if (left <= 0) {
+                throw new ForeignCallException(Kind.UNAVAILABLE, Reason.TIMEOUT);
+            }
+            return Duration.ofNanos(left);
         }
 
         JsonNode request(String method, ObjectNode params) {
@@ -264,19 +327,20 @@ public class ForeignMcpClient {
         }
 
         private Exchange send(String body, int id) {
-            HttpRequest.Builder request = HttpRequest.newBuilder(endpoint).timeout(requestTimeout)
+            Duration left = remaining();
+            HttpRequest.Builder request = HttpRequest.newBuilder(target).timeout(left)
                     .header("Content-Type", "application/json")
                     .header("Accept", "application/json, text/event-stream")
                     .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));
             decorate(request);
-            return execute(request.build(), id, this::refuseServerRequest);
+            return execute(request.build(), id, left, this::refuseServerRequest);
         }
 
         /** A request of the foreign server to the client (sampling, elicitation, roots, anything else) is answered with -32601 and never carried out. */
         private void refuseServerRequest(JsonNode serverRequest) {
             ObjectNode reply = methodNotFound(serverRequest.get("id"));
             try {
-                HttpRequest.Builder request = HttpRequest.newBuilder(endpoint).timeout(requestTimeout)
+                HttpRequest.Builder request = HttpRequest.newBuilder(target).timeout(remaining())
                         .header("Content-Type", "application/json")
                         .POST(HttpRequest.BodyPublishers.ofString(reply.toString(), StandardCharsets.UTF_8));
                 decorate(request);
@@ -290,8 +354,8 @@ public class ForeignMcpClient {
 
         private void decorate(HttpRequest.Builder request) {
             headers.forEach(request::header);
-            if (requestId != null) {
-                request.header("X-Request-Id", requestId);
+            if (hostHeader != null) {
+                request.header("Host", hostHeader);
             }
             if (sessionId != null) {
                 request.header("Mcp-Session-Id", sessionId);
@@ -307,7 +371,7 @@ public class ForeignMcpClient {
                 return;
             }
             try {
-                HttpRequest.Builder request = HttpRequest.newBuilder(endpoint).timeout(requestTimeout).DELETE();
+                HttpRequest.Builder request = HttpRequest.newBuilder(target).timeout(CLOSE_TIMEOUT).DELETE();
                 decorate(request);
                 http.send(request.build(), HttpResponse.BodyHandlers.discarding());
             } catch (IOException | RuntimeException ex) {
@@ -322,8 +386,8 @@ public class ForeignMcpClient {
     }
 
     /** Sends the request and reads the answer within one deadline. {@code id} below zero is a notification: no body is expected. */
-    private Exchange execute(HttpRequest request, int id, Consumer<JsonNode> serverRequests) {
-        long deadline = System.nanoTime() + requestTimeout.toNanos();
+    private Exchange execute(HttpRequest request, int id, Duration limit, Consumer<JsonNode> serverRequests) {
+        long deadline = System.nanoTime() + limit.toNanos();
         try {
             HttpResponse<InputStream> response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
             InputStream stream = response.body();
