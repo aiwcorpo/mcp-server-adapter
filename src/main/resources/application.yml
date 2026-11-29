@@ -14,9 +14,24 @@ aiwcorpo:
   mcp:
     platform:
       internal-jwt:
+        # One process in front of many foreign servers, each under /s/<serverId>/ (starter, multi-server mode); no server-id.
+        receiver-mode: connector
         issuer: ${MCP_GATEWAY_ISSUER:https://mcp-gateway.internal}
         # The public key set of the gateway: https://<domain>/.well-known/mcp-jwks.json
         jwks-uri: ${MCP_GATEWAY_JWKS_URI:}
+      # Portal page for connecting an account, sent in credential_required; {system} is replaced by the system of the server.
+      # Format: https://<portal>/connections?system={system}
+      credential:
+        connect-url: ${MCP_CONNECT_URL:}
+      # The starter still checks these two settings at start although the manifests are per server and built from the catalog.
+      manifest:
+        version: '@project.version@'
+        accepted-credential-types: user-secret,token-exchange
+    connector:
+      max-in-flight: ${MCP_CONNECTOR_MAX_IN_FLIGHT:64}
+      max-in-flight-bytes: ${MCP_CONNECTOR_MAX_IN_FLIGHT_BYTES:268435456}
+      refused-addresses: ${MCP_CONNECTOR_REFUSED_ADDRESSES:}
+      trusted-cas: ${MCP_CONNECTOR_TRUSTED_CAS:}
 
 management:
   endpoints:

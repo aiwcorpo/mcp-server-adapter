@@ -11,3 +11,5 @@ aiwcorpo:
         # No gateway runs locally, so every call with a JWT ends 503 (JWKS unavailable); without a JWT it is 401.
         jwks-uri: ${MCP_GATEWAY_JWKS_URI:http://127.0.0.1:18445/.well-known/mcp-jwks.json}
         allow-test-keys: true
+      credential:
+        connect-url: ${MCP_CONNECT_URL:http://localhost:18090/connections?system={system}}
