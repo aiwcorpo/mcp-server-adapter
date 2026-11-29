@@ -38,6 +38,7 @@ public final class ForeignCallException extends RuntimeException {
         CREDENTIAL_REJECTED("credential_rejected"),
         CREDENTIAL_VALUE_INVALID("credential_value_invalid"),
         ADDRESS_REFUSED("address_refused"),
+        CONNECTION_NOT_APPROVED("connection_not_approved"),
         AUTH_MODE_UNSUPPORTED("auth_mode_unsupported");
 
         private final String label;

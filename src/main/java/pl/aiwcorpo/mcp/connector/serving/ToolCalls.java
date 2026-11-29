@@ -101,6 +101,9 @@ final class ToolCalls {
                         ToolErrorCode.ACCESS_DENIED.code());
                 return error(new SafeError(ToolErrorCode.ACCESS_DENIED.code(), DENIED_TEXT));
             }
+            if (!config.connectionUsable()) {
+                throw new ForeignCallException(Kind.UNAVAILABLE, Reason.CONNECTION_NOT_APPROVED);
+            }
             List<Error> violations = entry.arguments().validate(arguments);
             if (!violations.isEmpty()) {
                 throw new IllegalArgumentException("the arguments do not fit the schema");

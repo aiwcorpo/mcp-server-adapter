@@ -24,6 +24,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import pl.aiwcorpo.mcp.connector.address.AddressRule;
 import pl.aiwcorpo.mcp.connector.address.ForeignUrl;
+import pl.aiwcorpo.mcp.connector.foreign.ForeignCallException;
 import pl.aiwcorpo.mcp.connector.tls.LegObservation.Approved;
 
 /**
@@ -80,8 +81,8 @@ public final class ForeignLegProbe implements LegProbe {
 
     /**
      * Whether the address rule allows every address the host of the URL stands for now. Asked before each operation on a foreign server, so a name
-     * that began to point at an address the rule refuses stops being used. The name is resolved again by the HTTP client; the JVM caches the answer,
-     * which makes the window between the check and the connection short but not nil.
+     * that began to point at an address the rule refuses stops being used. A client built with an address pin does not resolve the name again;
+     * this is the check for the literal and the early refusal before a permit is spent.
      */
     public static boolean allows(ForeignUrl url, AddressRule rule, Duration timeout) {
         return switch (rule.classifyHost(url.host())) {
@@ -93,6 +94,23 @@ public final class ForeignLegProbe implements LegProbe {
                         && rule.hostDecision(resolved.stream().map(InetAddress::getHostAddress).toList()).allowed();
             }
         };
+    }
+
+    /**
+     * The address one operation on a foreign server connects to: the host is resolved here, every address is checked, and the first one is
+     * returned for the caller to connect to, so the name is not resolved again between the check and the connection.
+     *
+     * @throws ForeignCallException {@code ADDRESS_REFUSED} when the rule refuses an address of the host, {@code UNREACHABLE} when it does not resolve
+     */
+    public static InetAddress vetted(String host, AddressRule rule, Duration timeout) {
+        List<InetAddress> resolved = resolve(host, timeout);
+        if (resolved == null || resolved.isEmpty()) {
+            throw new ForeignCallException(ForeignCallException.Kind.UNAVAILABLE, ForeignCallException.Reason.UNREACHABLE);
+        }
+        if (!rule.hostDecision(resolved.stream().map(InetAddress::getHostAddress).toList()).allowed()) {
+            throw new ForeignCallException(ForeignCallException.Kind.UNAVAILABLE, ForeignCallException.Reason.ADDRESS_REFUSED);
+        }
+        return resolved.getFirst();
     }
 
     private static LegObservation.Result plain(Approved approved) {

@@ -16,4 +16,4 @@ USER 10001:10001
 # TLS without a client certificate: the gateway proves itself with the internal JWT. An own certificate and the secrets
 # come from the environment and mounted files.
 EXPOSE 8443
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-XX:+ExitOnOutOfMemoryError", "-jar", "/app/app.jar"]
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-XX:+ExitOnOutOfMemoryError", "-Djdk.httpclient.allowRestrictedHeaders=host", "-jar", "/app/app.jar"]

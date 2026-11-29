@@ -100,6 +100,17 @@ public record ServerConfig(String configId, long revision, String serverId, Stri
                 schemaLimits(body.path("schemaLimits"), limits.path("maxResultChars").asInt(DEFAULT_MAX_RESULT_CHARS)));
     }
 
+    /**
+     * Whether a call may carry a credential to this server: the connection is approved and the approval fits the scheme. Without an approval the
+     * client trusts any certificate, and an http address with a {@code ca} or {@code pinned} approval would send the credential in the clear.
+     */
+    public boolean connectionUsable() {
+        if (approved == null) {
+            return false;
+        }
+        return url.https() ? !approved.mode().equals("plain") : approved.mode().equals("plain");
+    }
+
     private static boolean addressable(ForeignUrl url) {
         try {
             ForeignMcpClient.endpoint(url);

@@ -161,6 +161,31 @@ class ForeignMcpClientTest {
     }
 
     @Test
+    void anOperationConnectsToTheCheckedAddressAndNamesTheHostInTheHeader() throws Exception {
+        URI named = URI.create("http://wiki.internal:" + URI.create(stub.mcpUrl()).getPort() + "/mcp");
+        ForeignMcpClient pinned = new ForeignMcpClient(ForeignMcpClient.httpClient(Duration.ofSeconds(2), null), named, Duration.ofSeconds(5),
+                1_048_576L, () -> java.net.InetAddress.getLoopbackAddress());
+
+        pinned.callTool("jira_get_issue", args(), token("Token a"));
+
+        assertThat(stub.requests()).isNotEmpty().allSatisfy(headers -> assertThat(headers).containsEntry("host", named.getAuthority()));
+    }
+
+    @Test
+    void aRefusedAddressStopsTheOperationBeforeAnyRequest() {
+        URI named = URI.create("http://wiki.internal:" + URI.create(stub.mcpUrl()).getPort() + "/mcp");
+        ForeignMcpClient pinned = new ForeignMcpClient(ForeignMcpClient.httpClient(Duration.ofSeconds(2), null), named, Duration.ofSeconds(5),
+                1_048_576L, () -> {
+                    throw new ForeignCallException(ForeignCallException.Kind.UNAVAILABLE, ForeignCallException.Reason.ADDRESS_REFUSED);
+                });
+
+        assertThatThrownBy(() -> pinned.callTool("jira_get_issue", args(), token("Token a")))
+                .isInstanceOfSatisfying(ForeignCallException.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(ForeignCallException.Reason.ADDRESS_REFUSED));
+        assertThat(stub.requests()).isEmpty();
+    }
+
+    @Test
     void aServerThatHangsOnTheSessionDeleteDoesNotHoldTheCallForAnotherFullTimeout() {
         stub.onCall(call -> Reply.text("done")).deleteDelayMillis(30_000);
         long start = System.nanoTime();

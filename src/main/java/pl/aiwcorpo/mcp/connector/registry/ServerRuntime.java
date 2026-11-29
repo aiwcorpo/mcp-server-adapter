@@ -51,13 +51,16 @@ public final class ServerRuntime {
         Duration connect = config.requestTimeout().compareTo(MAX_CONNECT) < 0 ? config.requestTimeout() : MAX_CONNECT;
         boolean https = config.url().https();
         Approved trust = config.approved();
-        this.http = ForeignMcpClient.httpClient(connect, ForeignTrust.contextFor(https, trust, config.url().host(), authorities));
+        boolean named = rule.classifyHost(config.url().host()) instanceof AddressRule.Name;
+        String serverName = named && https ? config.url().host() : null;
+        ForeignMcpClient.AddressPin pin = named ? () -> ForeignLegProbe.vetted(config.url().host(), rule, connect) : null;
+        this.http = ForeignMcpClient.httpClient(connect, ForeignTrust.contextFor(https, trust, config.url().host(), authorities), serverName);
         java.net.URI endpoint = ForeignMcpClient.endpoint(config.url());
-        this.client = new ForeignMcpClient(http, endpoint, config.requestTimeout(), config.limits().maxResponseBytes());
+        this.client = new ForeignMcpClient(http, endpoint, config.requestTimeout(), config.limits().maxResponseBytes(), pin);
         if (trust == null && config.discovery() != null) {
             this.secretListingHttp = ForeignMcpClient.httpClient(connect,
-                    ForeignTrust.contextFor(https, new Approved("ca", null), config.url().host(), authorities));
-            this.secretListingClient = new ForeignMcpClient(secretListingHttp, endpoint, config.requestTimeout(), config.limits().maxResponseBytes());
+                    ForeignTrust.contextFor(https, new Approved("ca", null), config.url().host(), authorities), serverName);
+            this.secretListingClient = new ForeignMcpClient(secretListingHttp, endpoint, config.requestTimeout(), config.limits().maxResponseBytes(), pin);
         } else {
             this.secretListingHttp = null;
             this.secretListingClient = null;
