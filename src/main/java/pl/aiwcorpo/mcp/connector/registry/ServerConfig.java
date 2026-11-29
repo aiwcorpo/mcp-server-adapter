@@ -100,6 +100,12 @@ public record ServerConfig(String configId, long revision, String serverId, Stri
                 schemaLimits(body.path("schemaLimits"), limits.path("maxResultChars").asInt(DEFAULT_MAX_RESULT_CHARS)));
     }
 
+    /** Whether a catalog built for the other configuration is still the catalog of this one: everything that goes into the entries and their hashes is equal. */
+    public boolean sameCatalogInputs(ServerConfig other) {
+        return url.equals(other.url) && tools.equals(other.tools) && schemaLimits.equals(other.schemaLimits) && auth.equals(other.auth)
+                && system.equals(other.system);
+    }
+
     /**
      * Whether a call may carry a credential to this server: the connection is approved and the approval fits the scheme. Without an approval the
      * client trusts any certificate, and an http address with a {@code ca} or {@code pinned} approval would send the credential in the clear.

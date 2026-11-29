@@ -178,7 +178,11 @@ public final class ConnectorServerRegistry implements ConnectorRegistry {
             decision = ConfigDecisions.replacement(current == null ? null : new Version(current.config.configId(), current.config.revision()),
                     tombstone == null ? null : tombstone.version(), new Version(config.configId(), config.revision()));
             if (decision.accepted()) {
-                accepted = new Held(config, runtimes.apply(config), clock.instant());
+                ServerRuntime created = runtimes.apply(config);
+                if (current != null && current.config.sameCatalogInputs(config)) {
+                    created.inherit(current.runtime);
+                }
+                accepted = new Held(config, created, clock.instant());
                 Held replaced = held.put(serverId, accepted);
                 if (replaced != null) {
                     replaced.runtime.shutDown();
@@ -194,12 +198,21 @@ public final class ConnectorServerRegistry implements ConnectorRegistry {
         if (accepted != null) {
             observe(accepted);
             if (decision.accepted()) {
-                catalogs.watch(accepted.runtime);
+                watchIfStillHeld(serverId, accepted);
             }
         }
         LOG.info("event=connector_config_push serverId={} revision={} accepted={}", serverId, config.revision(), decision.accepted());
         Held answering = accepted != null ? accepted : current;
         return new Answer(200, ack(config, decision, answering).toString());
+    }
+
+    /** The probe takes seconds; a push that replaced this one or a delete that ended it in the meantime must not get a build for a runtime that is gone. */
+    private void watchIfStillHeld(String serverId, Held accepted) {
+        synchronized (lock) {
+            if (heldNow(serverId) == accepted) {
+                catalogs.watch(accepted.runtime);
+            }
+        }
     }
 
     @Override

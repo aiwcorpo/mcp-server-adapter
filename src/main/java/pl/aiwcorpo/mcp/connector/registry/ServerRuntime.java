@@ -140,6 +140,14 @@ public final class ServerRuntime {
         this.discovery = built.discovery();
     }
 
+    /** Takes over the catalog of the runtime this one replaces, so the manifest keeps answering until the next build ends. */
+    void inherit(ServerRuntime previous) {
+        Catalog last = previous.catalog;
+        if (last != null) {
+            catalogBuilt(last);
+        }
+    }
+
     public void catalogFailed() {
         this.catalogStatus = "failed";
     }
