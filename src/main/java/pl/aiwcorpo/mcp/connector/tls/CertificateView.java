@@ -15,7 +15,7 @@ import java.util.stream.Collectors;
 
 /**
  * What the portal shows about the certificate of a foreign server. The strings come from the foreign server, so they are cut to the limits of
- * {@code PendingConnection} and lose control characters here, before they leave the connector.
+ * {@code PendingConnection} and lose control, format (bidi, zero-width), separator, surrogate and unassigned characters here, before they leave the connector.
  */
 public record CertificateView(String fingerprint, String subject, String issuer, List<String> sans, Instant notAfter, boolean validatesAsCa) {
 
@@ -68,7 +68,7 @@ public record CertificateView(String fingerprint, String subject, String issuer,
     }
 
     private static String clean(String text, int max, String whenEmpty) {
-        String withoutControls = text.replaceAll("[\\u0000-\\u001f\\u007f-\\u009f]", "");
+        String withoutControls = text.replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}\\p{Cs}\\p{Cn}]", "");
         String cut = withoutControls.codePoints().limit(max)
                 .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append).toString();
         return cut.isEmpty() ? whenEmpty : cut;
