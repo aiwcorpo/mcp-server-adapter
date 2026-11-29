@@ -8,7 +8,7 @@ pipeline {
       agent { docker { image 'maven:3.9.12-eclipse-temurin-25@sha256:4f82a03a7d6679281952d628131299b1be88d7030a49c6a2b7d2ba2642e44e3e' } }
       steps {
         sh './mvnw -B verify'
-        stash name: 'jar', includes: 'target/mcp-server-adapter.jar'
+        stash name: 'jar', includes: 'target/mcp-connector.jar'
       }
       post { always { junit allowEmptyResults: false, testResults: 'target/surefire-reports/TEST-*.xml' } }
     }
@@ -23,7 +23,7 @@ pipeline {
       }
       steps {
         unstash 'jar'
-        sh "docker build -t mcp-server-adapter:${env.GIT_COMMIT.take(7)} ."
+        sh "docker build -t mcp-connector:${env.GIT_COMMIT.take(7)} ."
       }
     }
   }

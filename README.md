@@ -1,4 +1,4 @@
-# mcp-server-adapter
+# mcp-connector
 
 Part of [MCP Platform](https://github.com/aiwcorpo/mcp-platform), a self-hosted MCP gateway for companies. Documentation: [mcp.aiwcorpo.pl](https://mcp.aiwcorpo.pl/).
 
@@ -10,9 +10,9 @@ The adapter reads the tool list of the third-party server, serves it to the gate
 
 ```bash
 cd deploy
-# fill in MCP_SERVER_ID, MCP_GATEWAY_JWKS_URI, MCP_CONNECT_URL and MCP_FOREIGN_URL in mcp-adapter.env
+# fill in MCP_SERVER_ID, MCP_GATEWAY_JWKS_URI, MCP_CONNECT_URL and MCP_FOREIGN_URL in mcp-connector.env
 docker compose up -d
-docker compose logs mcp-adapter | grep event=tls_certificate
+docker compose logs mcp-connector | grep event=tls_certificate
 ```
 
 Then the platform operator adds `https://<this host>:8443/mcp` in the portal. Full steps: [deploy/README.md](deploy/README.md).
@@ -27,7 +27,7 @@ Then the platform operator adds `https://<this host>:8443/mcp` in the portal. Fu
 
 ## Configuration
 
-Required, in `deploy/mcp-adapter.env`:
+Required, in `deploy/mcp-connector.env`:
 
 | Variable | Description |
 | --- | --- |
@@ -43,8 +43,8 @@ Often needed:
 | `MCP_FOREIGN_PATH` | MCP path of the server, default `/mcp` |
 | `MCP_FOREIGN_AUTHORIZATION_FORMAT` | how the credential becomes a header, default `Token {credential}`; `{credential}` must appear exactly once |
 | `MCP_FOREIGN_DISCOVERY_AUTHORIZATION` | header for the startup `tools/list`, for servers that refuse a request without one |
-| `MCP_ADAPTER_TOOLS_INCLUDE` | tools to publish, comma-separated; empty means all that can be bounded |
-| `MCP_ADAPTER_STRIP_PREFIX` | prefix to remove from tool names |
+| `MCP_CONNECTOR_TOOLS_INCLUDE` | tools to publish, comma-separated; empty means all that can be bounded |
+| `MCP_CONNECTOR_STRIP_PREFIX` | prefix to remove from tool names |
 
 Own certificate, Redis for several instances and limits are described in the same file and in `src/main/resources/application.yml`.
 
@@ -58,7 +58,7 @@ The example puts [sooperset/mcp-atlassian](https://github.com/sooperset/mcp-atla
     docker pull ghcr.io/sooperset/mcp-atlassian@sha256:5b7c9b64d4eb3210cab74be8bf3e6aeea9ed14f3042dc59ba5c5287bd4dbe466
     ```
 
-2. Merge `deploy/docker-compose.demo.yml` into your test stack. Set `ADAPTER_IMAGE` (`mcp-server-adapter:<tag>`) and `MCP_GATEWAY_JWKS_URI`. If the stack already runs a native `mcp-jira`, stop it: the adapter takes its server id.
+2. Merge `deploy/docker-compose.demo.yml` into your test stack. Set `CONNECTOR_IMAGE` (`mcp-connector:<tag>`) and `MCP_GATEWAY_JWKS_URI`. If the stack already runs a native `mcp-jira`, stop it: the adapter takes its server id.
 
 3. Keep these settings of the third-party server (they are in the fragment):
 
@@ -77,7 +77,7 @@ The example puts [sooperset/mcp-atlassian](https://github.com/sooperset/mcp-atla
     MCP_FOREIGN_ALLOW_PLAIN_HTTP: "true"
     MCP_FOREIGN_AUTHORIZATION_FORMAT: "Token {credential}"
     MCP_FOREIGN_DISCOVERY_AUTHORIZATION: "Token discovery-only"
-    MCP_ADAPTER_STRIP_PREFIX: jira_
+    MCP_CONNECTOR_STRIP_PREFIX: jira_
     ```
 
     The discovery header is needed because the server refuses `initialize` without `Authorization`. The adapter sends `Token <PAT>` and the server passes it to Jira as `Bearer <PAT>`.
@@ -101,7 +101,7 @@ export JAVA_HOME=<path to JDK 25>
 ./mvnw -B verify
 ```
 
-The jar is `target/mcp-server-adapter.jar`; `docker build -t mcp-server-adapter:dev .` builds the image. The tests need no Docker. Working on the code: [CONTRIBUTING.md](CONTRIBUTING.md).
+The jar is `target/mcp-connector.jar`; `docker build -t mcp-connector:dev .` builds the image. The tests need no Docker. Working on the code: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## More
 

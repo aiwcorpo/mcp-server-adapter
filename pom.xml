@@ -2,20 +2,20 @@
 <!--
   Sidecar of a foreign MCP server (ws-13). Built on mcp-platform-starter: it takes traffic only from the gateway
   (internal JWT), serves the manifest of the foreign server for the gateway to pull and forwards tools/call with the
-  credential of the calling user. One deployable artifact: target/mcp-server-adapter.jar.
+  credential of the calling user. One deployable artifact: target/mcp-connector.jar.
 -->
 <project xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
-    <groupId>pl.aiwcorpo.mcp.adapter</groupId>
-    <artifactId>mcp-server-adapter</artifactId>
-    <version>2.0.0</version>
+    <groupId>pl.aiwcorpo.mcp.connector</groupId>
+    <artifactId>mcp-connector</artifactId>
+    <version>3.0.0-SNAPSHOT</version>
     <packaging>jar</packaging>
-    <name>mcp-server-adapter</name>
-    <description>Sidecar that puts a foreign MCP server behind the platform gateway.</description>
-    <url>https://github.com/aiwcorpo/mcp-server-adapter</url>
+    <name>mcp-connector</name>
+    <description>Puts foreign MCP servers behind the platform gateway.</description>
+    <url>https://github.com/aiwcorpo/mcp-connector</url>
 
     <licenses>
         <license>
@@ -26,8 +26,8 @@
     </licenses>
 
     <scm>
-        <url>https://github.com/aiwcorpo/mcp-server-adapter</url>
-        <connection>scm:git:https://github.com/aiwcorpo/mcp-server-adapter.git</connection>
+        <url>https://github.com/aiwcorpo/mcp-connector</url>
+        <connection>scm:git:https://github.com/aiwcorpo/mcp-connector.git</connection>
     </scm>
 
     <!-- Must be the Spring Boot version mcp-platform-starter is built against. -->
@@ -89,7 +89,7 @@
     </profiles>
 
     <build>
-        <finalName>mcp-server-adapter</finalName>
+        <finalName>mcp-connector</finalName>
         <plugins>
             <!-- Apache-2.0 asks for LICENSE and NOTICE inside every distributed jar. -->
             <plugin>

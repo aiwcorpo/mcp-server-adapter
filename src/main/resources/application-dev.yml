@@ -16,6 +16,6 @@ aiwcorpo:
         connect-url: ${MCP_CONNECT_URL:http://localhost:18090/connections?system={system}}
       manifest:
         accepted-credential-types: user-secret
-    adapter:
+    connector:
       foreign:
         url: ${MCP_FOREIGN_URL:http://127.0.0.1:18931}

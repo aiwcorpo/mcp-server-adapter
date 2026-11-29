@@ -10,8 +10,8 @@ JDK 25. The tests need no container runtime: the third-party server is a stub in
 (`mcp-platform-starter` 4.0.0, `mcp-contracts` 7.0.0) come from Maven Central, or must already be in `~/.m2`.
 
 ```bash
-./mvnw -B verify                        # tests and target/mcp-server-adapter.jar; the same command runs in CI
-docker build -t mcp-server-adapter:dev .
+./mvnw -B verify                        # tests and target/mcp-connector.jar; the same command runs in CI
+docker build -t mcp-connector:dev .
 ```
 
 `./mvnw -B verify` must pass before a merge. The test against the real `mcp-atlassian` image is run by hand when the foreign client
@@ -29,14 +29,14 @@ docker run -d --rm --name adapter-probe -p 127.0.0.1:18931:8000 \
 
 The image runs as user 10001:10001 on a glibc base (the native Cedar library does not work on musl) and listens on 8443. It writes
 only to `/var/lib/mcp/state` (a volume): the generated certificate and the cursor key. The release image is published as
-`ghcr.io/aiwcorpo/mcp-server-adapter:<version>` by `.github/workflows/release.yml`.
+`ghcr.io/aiwcorpo/mcp-connector:<version>` by `.github/workflows/release.yml`.
 
 ## Running locally
 
 `.run/` has two IntelliJ configurations. Start the third-party server first with the `docker run` above, but on port 18931 and with
 `JIRA_URL=http://localhost:18081`; the image must already be in your local Docker (the startup waits up to 90 s). Then start
 `LocalGateway` (the gateway of `mcp-platform-test` 4.0.0 on `http://127.0.0.1:18500/mcp`; needs the artifact in `~/.m2`, from
-`./mvnw verify` of the starter) and `McpServerAdapter (dev, behind LocalGateway)`. `tools/list` works with any
+`./mvnw verify` of the starter) and `McpConnector (dev, behind LocalGateway)`. `tools/list` works with any
 `Authorization: Bearer <token>`. `tools/call` answers `unauthenticated`: LocalGateway signs no `mcp_risk` and `mcp_action`, which an
 adapter requires, so calls need a real gateway. Stop the server with `docker stop adapter-foreign-dev`.
 
@@ -70,7 +70,7 @@ MCP client -> gateway --TLS + internal JWT + X-MCP-Credential--> adapter --HTTP 
   non-text content is dropped.
 - Errors of the server give `not_found_or_denied`. Exceptions: HTTP 401 at the transport is `credential_required`, an unreachable
   or slow server is `upstream_unavailable`, an oversized answer is `internal_error`. The reason goes to the log
-  (`event=foreign_call_failed`) and to `mcp_adapter_foreign_failures_total{reason}`.
+  (`event=foreign_call_failed`) and to `mcp_connector_foreign_failures_total{reason}`.
 - Fail closed: a missing classification, a schema that cannot be bounded and a classification other than `READ_ONLY` mean refusal.
 - One audit event `tool_call` per call, with the gateway's `requestId` (also sent to the server as `X-Request-Id`), without
   arguments or results.

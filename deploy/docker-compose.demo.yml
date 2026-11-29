@@ -3,7 +3,7 @@
 # server mcp-jira is added in the gateway at the adapter's address: the gateway reads from the manifest that it is an adapter and keeps
 # that kind for good. The native mcp-jira container must not run at the same time.
 #
-# Variables: ADAPTER_IMAGE (mcp-server-adapter:<tag>) and MCP_GATEWAY_JWKS_URI (the public key set of the gateway). The adapter has no
+# Variables: CONNECTOR_IMAGE (mcp-connector:<tag>) and MCP_GATEWAY_JWKS_URI (the public key set of the gateway). The adapter has no
 # policy settings: it has no policies and takes the policy data the gateway pushes without evaluating it (starter 4.0.0). It speaks plain http
 # on the private network of the stack, so the server is added in the gateway with allowPlainHttp (CC-249), and it needs no certificate, no
 # Redis and no registry channel: the gateway pulls its manifest (source: adapter). Nothing in this file is a secret: JIRA_PERSONAL_TOKEN is a
@@ -50,7 +50,7 @@ services:
         aliases: [jira.internal]
 
   mcp-jira-adapter:
-    image: ${ADAPTER_IMAGE}
+    image: ${CONNECTOR_IMAGE}
     pull_policy: never
     environment:
       MCP_SERVER_ID: mcp-jira
@@ -63,8 +63,8 @@ services:
       MCP_FOREIGN_ALLOW_PLAIN_HTTP: "true"
       MCP_FOREIGN_AUTHORIZATION_FORMAT: "Token {credential}"
       MCP_FOREIGN_DISCOVERY_AUTHORIZATION: "Token discovery-only"
-      MCP_ADAPTER_STRIP_PREFIX: jira_
-      MCP_ADAPTER_TOOLS_INCLUDE: jira_get_issue,jira_search,jira_get_all_projects,jira_get_transitions
+      MCP_CONNECTOR_STRIP_PREFIX: jira_
+      MCP_CONNECTOR_TOOLS_INCLUDE: jira_get_issue,jira_search,jira_get_all_projects,jira_get_transitions
       # Inside the Docker network of the stack: plain http, as the gateway is allowed to connect to this server (allowPlainHttp).
       MCP_PLAIN_HTTP: "true"
       # Only for the dev stack, as for the native servers (see the dev stack): never outside it.

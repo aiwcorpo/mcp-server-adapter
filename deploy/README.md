@@ -1,4 +1,4 @@
-# Install mcp-server-adapter
+# Install mcp-connector
 
 The adapter of one third-party MCP server as a container. It runs on any host that the platform can reach; the platform (gateway, broker, portal) is installed separately. One adapter serves one third-party server and one system: for another server copy this directory and change `MCP_SERVER_ID` and the addresses.
 
@@ -12,7 +12,7 @@ The adapter of one third-party MCP server as a container. It runs on any host th
 
 ## Install
 
-1. Fill in the empty values in `mcp-adapter.env`:
+1. Fill in the empty values in `mcp-connector.env`:
 
     ```bash
     MCP_SERVER_ID=mcp-<system>
@@ -23,7 +23,7 @@ The adapter of one third-party MCP server as a container. It runs on any host th
 
     `<system>` is the id the system has in the broker: 2 to 31 lowercase letters and digits, starting with a letter.
 
-2. If the third-party server is not on the default Docker network, add the network under `mcp-adapter` and under `networks:` in `compose.yaml` (the comment in the file shows where). The server must not be reachable from the networks of other servers.
+2. If the third-party server is not on the default Docker network, add the network under `mcp-connector` and under `networks:` in `compose.yaml` (the comment in the file shows where). The server must not be reachable from the networks of other servers.
 
 3. Start the adapter:
 
@@ -36,7 +36,7 @@ The adapter of one third-party MCP server as a container. It runs on any host th
 4. Read the certificate fingerprint:
 
     ```bash
-    docker compose logs mcp-adapter | grep event=tls_certificate
+    docker compose logs mcp-connector | grep event=tls_certificate
     ```
 
     Expected: `event=tls_certificate source=generated fingerprint=sha256:...`
@@ -51,7 +51,7 @@ The adapter generates its certificate on the first start and keeps it in the `st
 docker compose ps
 ```
 
-Expected: `mcp-adapter` is `healthy`. Every path except `/actuator/health` answers 401 without a token from the gateway.
+Expected: `mcp-connector` is `healthy`. Every path except `/actuator/health` answers 401 without a token from the gateway.
 
 ## Add the server to the platform
 
@@ -78,7 +78,7 @@ To remove the server, delete it and its system in the portal, then stop the cont
 
 ## Several instances
 
-Instances behind one address need the same values in `mcp-adapter.env`:
+Instances behind one address need the same values in `mcp-connector.env`:
 
 | Setting | Why |
 | --- | --- |
@@ -88,7 +88,7 @@ Instances behind one address need the same values in `mcp-adapter.env`:
 
 ## Your own certificate
 
-Put a PEM pair or a PKCS12 keystore in `certs/` and set `MCP_TLS_CERT` and `MCP_TLS_KEY`, or `MCP_TLS_KEYSTORE` and `MCP_TLS_STORE_PASSWORD`, in `mcp-adapter.env`. A certificate from a CA the gateway trusts, for the host name in the address, is trusted without pinning, and a renewal needs no new approval.
+Put a PEM pair or a PKCS12 keystore in `certs/` and set `MCP_TLS_CERT` and `MCP_TLS_KEY`, or `MCP_TLS_KEYSTORE` and `MCP_TLS_STORE_PASSWORD`, in `mcp-connector.env`. A certificate from a CA the gateway trusts, for the host name in the address, is trusted without pinning, and a renewal needs no new approval.
 
 ## Closed network
 

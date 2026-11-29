@@ -10,7 +10,7 @@ server:
 
 spring:
   application:
-    name: mcp-server-adapter
+    name: mcp-connector
   ai:
     mcp:
       server:
@@ -39,7 +39,7 @@ aiwcorpo:
         version: '@project.version@'
         accepted-credential-types: ${MCP_ACCEPTED_CREDENTIAL_TYPES:user-secret}
         output-file: ${MCP_MANIFEST_OUTPUT_FILE:}
-    adapter:
+    connector:
       foreign:
         url: ${MCP_FOREIGN_URL:}
         mcp-path: ${MCP_FOREIGN_PATH:/mcp}
@@ -60,8 +60,8 @@ aiwcorpo:
           description: 32768
           content: 32768
       tools:
-        include: ${MCP_ADAPTER_TOOLS_INCLUDE:}
-        strip-prefix: ${MCP_ADAPTER_STRIP_PREFIX:}
+        include: ${MCP_CONNECTOR_TOOLS_INCLUDE:}
+        strip-prefix: ${MCP_CONNECTOR_STRIP_PREFIX:}
 
 management:
   endpoints:
@@ -74,4 +74,4 @@ management:
         enabled: true
   metrics:
     tags:
-      application: mcp-server-adapter
+      application: mcp-connector
