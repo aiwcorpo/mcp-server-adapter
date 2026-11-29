@@ -9,7 +9,7 @@ mcp-server-adapter is now mcp-connector: one process in front of many foreign MC
 
 - Renamed: artifact `mcp-connector`, Java package `pl.aiwcorpo.mcp.connector`, image `ghcr.io/aiwcorpo/mcp-connector`, Compose service
   and env file `mcp-connector`, metric `mcp_connector_foreign_failures_total`.
-- Breaking: the single-server mode configured from environment variables is gone. `MCP_SERVER_ID`, `MCP_CONNECT_URL`, `MCP_FOREIGN_URL`,
+- Breaking: the single-server mode configured from environment variables is gone. `MCP_SERVER_ID`, `MCP_FOREIGN_URL`,
   `MCP_FOREIGN_PATH`, `MCP_FOREIGN_AUTHORIZATION_FORMAT`, `MCP_FOREIGN_DISCOVERY_AUTHORIZATION`, `MCP_FOREIGN_STARTUP_WAIT`,
   `MCP_FOREIGN_SSL_BUNDLE`, `MCP_FOREIGN_ALLOW_PLAIN_HTTP`, `MCP_ADAPTER_TOOLS_INCLUDE`, `MCP_ADAPTER_STRIP_PREFIX`,
   `MCP_ACCEPTED_CREDENTIAL_TYPES`, `MCP_MANIFEST_OUTPUT_FILE`, `MCP_REDIS_*` and `MCP_PAGING_CURSOR_KEY` are not read. The Compose demo
@@ -20,6 +20,7 @@ mcp-server-adapter is now mcp-connector: one process in front of many foreign MC
   `POST` and `DELETE` of `/s/<serverId>/.well-known/mcp-connector-config`, keeps the configuration in memory (renewed by each push, dropped
   after 15 minutes, tombstone for 15 minutes after a `DELETE`), and answers a push with the acknowledgement: address rule, TLS handshake
   with the foreign server and its certificate, `trustDigest` of `MCP_CONNECTOR_TRUSTED_CAS`.
+- `MCP_GATEWAY_JWKS_URI`, `MCP_GATEWAY_ISSUER`, `MCP_CONNECT_URL` and the `MCP_TLS_*` and `MCP_PLAIN_HTTP` settings keep their meaning.
 - New variables: `MCP_CONNECTOR_REFUSED_ADDRESSES`, `MCP_CONNECTOR_TRUSTED_CAS`, `MCP_CONNECTOR_MAX_IN_FLIGHT`,
   `MCP_CONNECTOR_MAX_IN_FLIGHT_BYTES`. Exactly one replica.
 - Not in this snapshot yet: building the catalog from the foreign server (the manifest answers `503 catalog_pending`), `tools/call`,

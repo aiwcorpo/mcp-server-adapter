@@ -11,10 +11,11 @@ The connector of foreign MCP servers as a container. It runs on any host that th
 
 ## Install
 
-1. Fill in the empty value in `mcp-connector.env`:
+1. Fill in the empty values in `mcp-connector.env`:
 
     ```bash
     MCP_GATEWAY_JWKS_URI=https://<platform>/.well-known/mcp-jwks.json
+    MCP_CONNECT_URL=https://<platform>/connections?system={system}
     ```
 
     Put the addresses of the platform services (broker, identity provider, secret store, database, Redis, administration ports) in `MCP_CONNECTOR_REFUSED_ADDRESSES`: the connector never connects to them, whatever a foreign server entry says.
@@ -91,4 +92,4 @@ The connector replaces one adapter container per foreign server, and a server is
 4. Check that the tools are approved.
 5. Stop the old adapter container and remove its `state` volume.
 
-Environment variables of the old container (`MCP_SERVER_ID`, `MCP_CONNECT_URL`, `MCP_FOREIGN_*`, `MCP_ADAPTER_*`, `MCP_ACCEPTED_CREDENTIAL_TYPES`, `MCP_MANIFEST_OUTPUT_FILE`, `MCP_REDIS_*`, `MCP_PAGING_CURSOR_KEY`) are not read by the connector.
+Environment variables of the old container (`MCP_SERVER_ID`, `MCP_FOREIGN_*`, `MCP_ADAPTER_*`, `MCP_ACCEPTED_CREDENTIAL_TYPES`, `MCP_MANIFEST_OUTPUT_FILE`, `MCP_REDIS_*`, `MCP_PAGING_CURSOR_KEY`) are not read by the connector.

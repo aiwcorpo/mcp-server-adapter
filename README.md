@@ -10,7 +10,7 @@ The connector holds no server settings of its own. An administrator adds a forei
 
 ```bash
 cd deploy
-# fill in MCP_GATEWAY_JWKS_URI in mcp-connector.env
+# fill in MCP_GATEWAY_JWKS_URI and MCP_CONNECT_URL in mcp-connector.env
 docker compose up -d
 docker compose logs mcp-connector | grep event=tls_certificate
 ```
@@ -32,6 +32,7 @@ The environment holds only what concerns the process, in `deploy/mcp-connector.e
 | Variable | Description |
 | --- | --- |
 | `MCP_GATEWAY_JWKS_URI` | key set of the gateway: `https://<platform>/.well-known/mcp-jwks.json` (required) |
+| `MCP_CONNECT_URL` | portal page where a user connects an account: `https://<platform>/connections?system={system}` (required) |
 | `MCP_CONNECTOR_REFUSED_ADDRESSES` | CIDR list the connector never connects to, for the addresses of platform services |
 | `MCP_CONNECTOR_TRUSTED_CAS` | PEM files of certificate authorities added to the JVM store for the `ca` TLS mode; the gateway needs the same set |
 | `MCP_CONNECTOR_MAX_IN_FLIGHT`, `MCP_CONNECTOR_MAX_IN_FLIGHT_BYTES` | operations in flight and the bytes they may reserve, shared by all servers (64 and 268435456) |
