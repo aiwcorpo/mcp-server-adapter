@@ -29,6 +29,7 @@ public final class ForeignCatalog {
     private static final Pattern TOOL_NAME = Pattern.compile("^[a-z][a-z0-9]*(_[a-z0-9]+)*$");
     private static final int MAX_NAME = 64;
     private static final int MAX_TITLE = 100;
+    private static final String CONFIRMATION_CODE_REASON = "declares confirmation_code, which belongs to the gateway";
 
     private ForeignCatalog() {
     }
@@ -73,6 +74,9 @@ public final class ForeignCatalog {
                 schema = tightener.tighten(candidate.tool().get("inputSchema"));
                 if (schema.schema().isEmpty()) {
                     reason = String.join("; ", schema.problems());
+                } else if (schema.schema().get().path("properties").has("confirmation_code")) {
+                    // Flattening a $ref or a one-branch union can surface a property the raw schema did not show.
+                    reason = CONFIRMATION_CODE_REASON;
                 }
             }
             if (reason != null) {
@@ -92,7 +96,7 @@ public final class ForeignCatalog {
 
     private static String skipReason(ObjectNode tool, String name, boolean collides) {
         if (tool.path("inputSchema").path("properties").has("confirmation_code")) {
-            return "declares confirmation_code, which belongs to the gateway";
+            return CONFIRMATION_CODE_REASON;
         }
         for (String combinator : List.of("anyOf", "oneOf", "allOf", "not", "if", "then", "else")) {
             if (tool.path("inputSchema").has(combinator)) {
