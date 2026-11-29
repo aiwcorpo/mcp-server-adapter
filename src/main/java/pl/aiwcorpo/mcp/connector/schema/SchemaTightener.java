@@ -17,7 +17,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 /**
  * Turns the {@code inputSchema} a foreign server publishes into one the platform accepts: closed and bounded at every level,
- * without combinators and references (CC-078, CC-123, rule {@code input-schema-bounded} of the manifest).
+ * without combinators and references (rule {@code input-schema-bounded} of the manifest).
  *
  * <p>The foreign server is the author of the schema and does not write it for this contract, so the adapter builds the schema it
  * publishes and validates arguments against it before forwarding. Only keywords that carry a restriction the platform can read

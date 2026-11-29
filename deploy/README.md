@@ -59,6 +59,8 @@ The platform operator does this in the portal, Administration, with a fresh logi
 
 Each user then stores a credential for the system in the portal, Connections.
 
+The limits of a server (concurrent calls, request timeout, response size, result length) are set in the same form; the defaults suit most servers, and each server has its own, so a slow one cannot take the places of another. The README of the repository lists them.
+
 To remove a server, delete it in the portal. The gateway tells the connector, which drops the configuration.
 
 ## Common problems
@@ -69,6 +71,8 @@ To remove a server, delete it in the portal. The gateway tells the connector, wh
 | Server status `certificate_changed` | The foreign server presented another certificate than the approved one | Compare the new fingerprint and approve it in the portal |
 | Server rejected with `connector_policy_mismatch` | The trusted authorities differ between connector and gateway | Give both the same `MCP_CONNECTOR_TRUSTED_CAS` and `MCP_SERVER_TRUSTED_CAS` |
 | `foreign_address_refused` | The server resolves to a refused network | Check `MCP_CONNECTOR_REFUSED_ADDRESSES` and the refused list of the gateway |
+| The portal waits for the tool list (`foreign_catalog_pending`) | The connector cannot read `tools/list` of the foreign server: wrong address, no shared network, or the server refuses a list without the discovery header | `docker compose logs mcp-connector \| grep event=catalog_build_failed` names the reason (`address_refused`, `http_401`, `timeout`, `unreachable`) |
+| A call answers `upstream_unavailable` while the foreign server is up | The server is at its `maxConcurrentCalls`, or is slower than `requestTimeoutMs` | `event=foreign_call_refused` and `event=foreign_call_failed` in the log; raise the limits of that server in the portal |
 
 ## Your own certificate
 

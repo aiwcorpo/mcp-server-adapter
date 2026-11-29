@@ -23,8 +23,13 @@ mcp-server-adapter is now mcp-connector: one process in front of many foreign MC
 - `MCP_GATEWAY_JWKS_URI`, `MCP_GATEWAY_ISSUER`, `MCP_CONNECT_URL` and the `MCP_TLS_*` and `MCP_PLAIN_HTTP` settings keep their meaning.
 - New variables: `MCP_CONNECTOR_REFUSED_ADDRESSES`, `MCP_CONNECTOR_TRUSTED_CAS`, `MCP_CONNECTOR_MAX_IN_FLIGHT`,
   `MCP_CONNECTOR_MAX_IN_FLIGHT_BYTES`. Exactly one replica.
-- Not in this snapshot yet: building the catalog from the foreign server (the manifest answers `503 catalog_pending`), `tools/call`,
-  `resources/read` and `prompts/get` against foreign servers.
+- Catalog: after each accepted push the connector reads `tools/list` of the foreign server (20 pages, 500 entries at most), bounds the
+  schemas, and serves the manifest per server from it (`source: adapter`, hint annotations, definition hashes); refreshed every 300 s, the last
+  good one kept. Until it is built the manifest answers `503 catalog_pending`.
+- `tools/call` is forwarded to the foreign server with the credential in the header of the configured template: one session per call,
+  no redirects, no cookies, a TLS context per server, nothing of the gateway request forwarded. Per-server limits (concurrent calls, timeout,
+  response size) keep one server from starving the others.
+- Not served yet: resources, resource templates and prompts of foreign servers (`-32601`; no entry for them in the catalog).
 
 ## 2.0.0
 

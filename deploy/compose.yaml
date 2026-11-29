@@ -31,6 +31,9 @@ services:
       - state:/var/lib/mcp/state
       # Only for your own certificate (MCP_TLS_CERT, MCP_TLS_KEY or MCP_TLS_KEYSTORE in mcp-connector.env); the directory may stay empty.
       - ./certs:/certs:ro
+    # Foreign servers on a Docker network of their own: add it here and under "networks:" below, for example
+    #   networks: [default, foreign-servers]
+    # with "foreign-servers: {external: true}" at the end of the file.
     # The gateway connects here: MCP_CONNECTOR_URL of the gateway is https://<this host>:8443.
     ports:
       - 8443:8443
