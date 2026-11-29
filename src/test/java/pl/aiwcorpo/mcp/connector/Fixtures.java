@@ -5,7 +5,7 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.List;
-import pl.aiwcorpo.mcp.connector.config.ConnectorProperties;
+import pl.aiwcorpo.mcp.connector.config.SchemaLimits;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
@@ -28,8 +28,21 @@ public final class Fixtures {
         }
     }
 
-    public static ConnectorProperties.Limits limits() {
-        return new ConnectorProperties.Limits(4096, java.util.Map.of("body", 32768, "jql", 2048), 100, -2147483648L,
+    /** {@code count} tools named {@code tool_0}, {@code tool_1}, ... each with one bounded text argument. */
+    public static List<ObjectNode> numberedTools(int count) {
+        List<ObjectNode> tools = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            ObjectNode tool = JSON.createObjectNode();
+            tool.put("name", "tool_" + i);
+            tool.put("description", "Tool number " + i + ".");
+            tool.set("inputSchema", tree("{\"type\":\"object\",\"properties\":{\"q\":{\"type\":\"string\"}}}"));
+            tools.add(tool);
+        }
+        return tools;
+    }
+
+    public static SchemaLimits limits() {
+        return new SchemaLimits(4096, java.util.Map.of("body", 32768, "jql", 2048), 100, -2147483648L,
                 2147483647L, 2000, 1000, 256, 2000, 100000);
     }
 

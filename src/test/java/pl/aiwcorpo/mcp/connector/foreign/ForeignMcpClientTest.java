@@ -6,16 +6,16 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.net.URI;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.util.unit.DataSize;
 import pl.aiwcorpo.mcp.connector.Fixtures;
 import pl.aiwcorpo.mcp.connector.StubForeignServer;
 import pl.aiwcorpo.mcp.connector.StubForeignServer.Reply;
-import pl.aiwcorpo.mcp.connector.config.ConnectorProperties;
+import pl.aiwcorpo.mcp.connector.address.ForeignUrl;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -33,14 +33,17 @@ class ForeignMcpClientTest {
         stub.close();
     }
 
-    private ForeignMcpClient client(DataSize maxResponse) {
-        ConnectorProperties.Foreign foreign = new ConnectorProperties.Foreign(URI.create(stub.url()), "/mcp", "Token {credential}", "",
-                Duration.ofSeconds(2), Duration.ofSeconds(5), Duration.ofSeconds(5), maxResponse, true, null);
-        return new ForeignMcpClient(ForeignMcpClient.httpClient(foreign, null), foreign);
+    private ForeignMcpClient client(long maxResponseBytes) {
+        return new ForeignMcpClient(ForeignMcpClient.httpClient(Duration.ofSeconds(2), null), URI.create(stub.mcpUrl()), Duration.ofSeconds(5),
+                maxResponseBytes);
     }
 
     private ForeignMcpClient client() {
-        return client(DataSize.ofMegabytes(1));
+        return client(1_048_576L);
+    }
+
+    private static Map<String, String> token(String value) {
+        return Map.of("Authorization", value);
     }
 
     private static JsonNode args() {
@@ -52,7 +55,7 @@ class ForeignMcpClientTest {
     void listsToolsFromAnEventStreamAndFromPlainJson(boolean eventStream) {
         stub.eventStream(eventStream);
 
-        List<ObjectNode> tools = client().listTools("Token discovery");
+        List<ObjectNode> tools = client().listTools(token("Token discovery"));
 
         assertThat(tools).extracting(tool -> tool.get("name").asString()).contains("jira_get_issue", "jira_search");
         assertThat(stub.authorizations()).isNotEmpty().allMatch("Token discovery"::equals);
@@ -63,7 +66,7 @@ class ForeignMcpClientTest {
     void callsAToolWithTheCredentialOfTheUserAndTheRequestId(boolean eventStream) {
         stub.eventStream(eventStream).onCall(call -> Reply.text("{\"key\":\"ABC-1\"}"));
 
-        JsonNode result = client().callTool("jira_get_issue", args(), "Token alice-pat", "req-77");
+        JsonNode result = client().callTool("jira_get_issue", args(), token("Token alice-pat"), "req-77");
 
         assertThat(result.at("/content/0/text").asString()).isEqualTo("{\"key\":\"ABC-1\"}");
         assertThat(stub.calls()).singleElement().satisfies(call -> {
@@ -79,8 +82,8 @@ class ForeignMcpClientTest {
     void everyCallOpensItsOwnSessionAndClosesIt() {
         ForeignMcpClient client = client();
 
-        client.callTool("jira_get_issue", args(), "Token alice-pat", "r1");
-        client.callTool("jira_get_issue", args(), "Token bob-pat", "r2");
+        client.callTool("jira_get_issue", args(), token("Token alice-pat"), "r1");
+        client.callTool("jira_get_issue", args(), token("Token bob-pat"), "r2");
 
         assertThat(stub.calls()).extracting(StubForeignServer.Call::sessionId).doesNotHaveDuplicates();
         assertThat(stub.calls()).extracting(StubForeignServer.Call::authorization).containsExactly("Token alice-pat", "Token bob-pat");
@@ -90,14 +93,14 @@ class ForeignMcpClientTest {
     @Test
     void anErrorResultAndAJsonRpcErrorAreDenied() {
         stub.onCall(call -> Reply.errorResult("Issue does not exist: ABC-404 at https://jira.corp.test"));
-        assertThatThrownBy(() -> client().callTool("jira_get_issue", args(), "Token a", "r"))
+        assertThatThrownBy(() -> client().callTool("jira_get_issue", args(), token("Token a"), "r"))
                 .isInstanceOfSatisfying(ForeignCallException.class, ex -> {
                     assertThat(ex.kind()).isEqualTo(ForeignCallException.Kind.DENIED);
                     assertThat(ex.getMessage()).doesNotContain("ABC-404", "jira.corp.test");
                 });
 
         stub.onCall(call -> Reply.rpcError(-32602));
-        assertThatThrownBy(() -> client().callTool("jira_get_issue", args(), "Token a", "r"))
+        assertThatThrownBy(() -> client().callTool("jira_get_issue", args(), token("Token a"), "r"))
                 .isInstanceOfSatisfying(ForeignCallException.class,
                         ex -> assertThat(ex.kind()).isEqualTo(ForeignCallException.Kind.DENIED));
     }
@@ -105,14 +108,14 @@ class ForeignMcpClientTest {
     @Test
     void unauthorizedAndForbiddenAnswersAreDeniedAndServerErrorsAreUnavailable() {
         stub.onCall(call -> Reply.status(403));
-        assertThatThrownBy(() -> client().callTool("jira_get_issue", args(), "Token a", "r"))
+        assertThatThrownBy(() -> client().callTool("jira_get_issue", args(), token("Token a"), "r"))
                 .isInstanceOfSatisfying(ForeignCallException.class, ex -> {
                     assertThat(ex.kind()).isEqualTo(ForeignCallException.Kind.DENIED);
                     assertThat(ex.httpStatus()).isEqualTo(403);
                 });
 
         stub.onCall(call -> Reply.status(500));
-        assertThatThrownBy(() -> client().callTool("jira_get_issue", args(), "Token a", "r"))
+        assertThatThrownBy(() -> client().callTool("jira_get_issue", args(), token("Token a"), "r"))
                 .isInstanceOfSatisfying(ForeignCallException.class,
                         ex -> assertThat(ex.kind()).isEqualTo(ForeignCallException.Kind.UNAVAILABLE));
     }
@@ -122,7 +125,7 @@ class ForeignMcpClientTest {
         ForeignMcpClient client = client();
         stub.close();
 
-        assertThatThrownBy(() -> client.callTool("jira_get_issue", args(), "Token a", "r"))
+        assertThatThrownBy(() -> client.callTool("jira_get_issue", args(), token("Token a"), "r"))
                 .isInstanceOfSatisfying(ForeignCallException.class,
                         ex -> assertThat(ex.kind()).isEqualTo(ForeignCallException.Kind.UNAVAILABLE));
     }
@@ -132,7 +135,7 @@ class ForeignMcpClientTest {
         try (StubForeignServer elsewhere = new StubForeignServer().requireAuthorization(false)) {
             stub.redirectCallsTo(elsewhere.url() + "/mcp");
 
-            assertThatThrownBy(() -> client().callTool("jira_get_issue", args(), "Token alice-pat", "r"))
+            assertThatThrownBy(() -> client().callTool("jira_get_issue", args(), token("Token alice-pat"), "r"))
                     .isInstanceOf(ForeignCallException.class);
 
             assertThat(elsewhere.authorizations()).isEmpty();
@@ -143,14 +146,14 @@ class ForeignMcpClientTest {
     void aResponseOverTheLimitIsRefused() {
         stub.onCall(call -> Reply.text("x".repeat(5000)));
 
-        assertThatThrownBy(() -> client(DataSize.ofBytes(2000)).callTool("jira_get_issue", args(), "Token a", "r"))
+        assertThatThrownBy(() -> client(2000).callTool("jira_get_issue", args(), token("Token a"), "r"))
                 .isInstanceOfSatisfying(ForeignCallException.class,
                         ex -> assertThat(ex.kind()).isEqualTo(ForeignCallException.Kind.OVERSIZE));
     }
 
     @Test
     void aServerThatRefusesTheHeaderlessDiscoveryIsReportedAsDenied() {
-        assertThatThrownBy(() -> client().listTools(null)).isInstanceOfSatisfying(ForeignCallException.class, ex -> {
+        assertThatThrownBy(() -> client().listTools(Map.of())).isInstanceOfSatisfying(ForeignCallException.class, ex -> {
             assertThat(ex.kind()).isEqualTo(ForeignCallException.Kind.UNAUTHORIZED);
             assertThat(ex.reason()).isEqualTo(ForeignCallException.Reason.HTTP_401);
             assertThat(ex.httpStatus()).isEqualTo(401);
@@ -158,9 +161,7 @@ class ForeignMcpClientTest {
     }
 
     private ForeignMcpClient clientWithTimeout(Duration timeout) {
-        ConnectorProperties.Foreign foreign = new ConnectorProperties.Foreign(URI.create(stub.url()), "/mcp", "Token {credential}", "",
-                Duration.ofSeconds(2), timeout, Duration.ofSeconds(5), DataSize.ofMegabytes(1), true, null);
-        return new ForeignMcpClient(ForeignMcpClient.httpClient(foreign, null), foreign);
+        return new ForeignMcpClient(ForeignMcpClient.httpClient(Duration.ofSeconds(2), null), URI.create(stub.mcpUrl()), timeout, 1_048_576L);
     }
 
     @Test
@@ -168,7 +169,7 @@ class ForeignMcpClientTest {
         stub.stream(StubForeignServer.Stream.SILENT_FOR_EVER);
         long start = System.nanoTime();
 
-        assertThatThrownBy(() -> clientWithTimeout(Duration.ofSeconds(1)).callTool("jira_get_issue", args(), "Token a", "r"))
+        assertThatThrownBy(() -> clientWithTimeout(Duration.ofSeconds(1)).callTool("jira_get_issue", args(), token("Token a"), "r"))
                 .isInstanceOfSatisfying(ForeignCallException.class, ex -> {
                     assertThat(ex.kind()).isEqualTo(ForeignCallException.Kind.UNAVAILABLE);
                     assertThat(ex.reason()).isEqualTo(ForeignCallException.Reason.TIMEOUT);
@@ -182,7 +183,7 @@ class ForeignMcpClientTest {
         stub.stream(StubForeignServer.Stream.OPEN_AFTER_RESPONSE).onCall(call -> Reply.text("done"));
         long start = System.nanoTime();
 
-        JsonNode result = clientWithTimeout(Duration.ofSeconds(5)).callTool("jira_get_issue", args(), "Token a", "r");
+        JsonNode result = clientWithTimeout(Duration.ofSeconds(5)).callTool("jira_get_issue", args(), token("Token a"), "r");
 
         assertThat(result.at("/content/0/text").asString()).isEqualTo("done");
         assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(3));
@@ -192,7 +193,7 @@ class ForeignMcpClientTest {
     void aStreamThatTrickleBytesForeverIsCutAtTheDeadlineToo() {
         stub.stream(StubForeignServer.Stream.TRICKLE_FOR_EVER);
 
-        assertThatThrownBy(() -> clientWithTimeout(Duration.ofSeconds(1)).callTool("jira_get_issue", args(), "Token a", "r"))
+        assertThatThrownBy(() -> clientWithTimeout(Duration.ofSeconds(1)).callTool("jira_get_issue", args(), token("Token a"), "r"))
                 .isInstanceOfSatisfying(ForeignCallException.class,
                         ex -> assertThat(ex.reason()).isEqualTo(ForeignCallException.Reason.TIMEOUT));
     }
@@ -202,27 +203,51 @@ class ForeignMcpClientTest {
     void aSessionIdThatCannotBeSentBackIsRefused(String sessionId) {
         stub.sessionId(sessionId.isEmpty() ? "x".repeat(300) : sessionId);
 
-        assertThatThrownBy(() -> client().callTool("jira_get_issue", args(), "Token a", "r"))
+        assertThatThrownBy(() -> client().callTool("jira_get_issue", args(), token("Token a"), "r"))
                 .isInstanceOfSatisfying(ForeignCallException.class,
                         ex -> assertThat(ex.kind()).isEqualTo(ForeignCallException.Kind.UNAVAILABLE));
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"//other-host/mcp", "http://other-host/mcp", "mcp", "/a/../b", "/mcp?x=1", "/mcp#f", "/ mcp"})
-    void aPathThatLeavesTheForeignServerIsRefused(String path) {
-        ConnectorProperties.Foreign foreign = new ConnectorProperties.Foreign(URI.create("https://mcp-atlassian.internal:8443"), path,
-                "Token {credential}", "", Duration.ofSeconds(1), Duration.ofSeconds(1), Duration.ofSeconds(1), DataSize.ofMegabytes(1),
-                false, null);
+    @Test
+    void theAddressIsTheOneOfTheConfigurationWithItsPath() {
+        ForeignUrl url = ForeignUrl.parse("https://mcp-atlassian.internal:8443/api/mcp").orElseThrow();
 
-        assertThatThrownBy(() -> ForeignMcpClient.endpoint(foreign)).isInstanceOf(IllegalStateException.class);
+        assertThat(ForeignMcpClient.endpoint(url)).hasToString("https://mcp-atlassian.internal:8443/api/mcp");
+        assertThat(ForeignMcpClient.endpoint(ForeignUrl.parse("http://wiki.internal").orElseThrow())).hasToString("http://wiki.internal:80/");
     }
 
     @Test
-    void anOrdinaryPathStaysOnTheBaseAddress() {
-        ConnectorProperties.Foreign foreign = new ConnectorProperties.Foreign(URI.create("https://mcp-atlassian.internal:8443"), "/api/mcp",
-                "Token {credential}", "", Duration.ofSeconds(1), Duration.ofSeconds(1), Duration.ofSeconds(1), DataSize.ofMegabytes(1),
-                false, null);
+    void aCookieOfTheForeignServerIsNeverSentBack() {
+        stub.setCookie(true);
 
-        assertThat(ForeignMcpClient.endpoint(foreign)).hasToString("https://mcp-atlassian.internal:8443/api/mcp");
+        client().callTool("jira_get_issue", args(), token("Token a"), "r");
+
+        assertThat(stub.requests()).hasSizeGreaterThan(2).noneMatch(headers -> headers.containsKey("cookie"));
+    }
+
+    @Test
+    void aRequestOfTheForeignServerToTheClientIsAnsweredWithMethodNotFound() {
+        for (String method : List.of("sampling/createMessage", "elicitation/create", "roots/list", "something/else")) {
+            stub.reset();
+            stub.serverRequest(method).onCall(call -> Reply.text("done"));
+
+            JsonNode result = client().callTool("jira_get_issue", args(), token("Token a"), "r");
+
+            assertThat(result.at("/content/0/text").asString()).isEqualTo("done");
+            assertThat(stub.clientReplies()).singleElement().satisfies(reply -> {
+                assertThat(reply.path("id").asInt()).isEqualTo(900);
+                assertThat(reply.at("/error/code").asInt()).isEqualTo(-32601);
+            });
+        }
+    }
+
+    @Test
+    void aListStopsAtTwentyPagesAndAtFiveHundredEntries() {
+        stub.tools(Fixtures.numberedTools(1200)).pageSize(10);
+        assertThat(client().list("tools/list", "tools", token("Token a"))).hasSize(200);
+
+        stub.tools(Fixtures.numberedTools(1200)).pageSize(100);
+        assertThat(client().list("tools/list", "tools", token("Token a"))).hasSize(500);
+        assertThat(stub.requests().stream().filter(headers -> headers.containsKey("authorization")).count()).isLessThan(60);
     }
 }

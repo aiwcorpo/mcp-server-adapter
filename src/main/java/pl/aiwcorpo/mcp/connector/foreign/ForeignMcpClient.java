@@ -23,7 +23,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
-import pl.aiwcorpo.mcp.connector.config.ConnectorProperties;
+import java.util.Map;
+import java.util.function.Consumer;
+import pl.aiwcorpo.mcp.connector.address.ForeignUrl;
 import pl.aiwcorpo.mcp.connector.foreign.ForeignCallException.Kind;
 import pl.aiwcorpo.mcp.connector.foreign.ForeignCallException.Reason;
 import tools.jackson.core.JacksonException;
@@ -46,8 +48,7 @@ public class ForeignMcpClient {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final String PROTOCOL_VERSION = "2025-06-18";
-    private static final int MAX_PAGES = 20;
-    /** What the server puts in these headers is sent back to it, so only visible ASCII of a sane length is accepted. */
+        /** What the server puts in these headers is sent back to it, so only visible ASCII of a sane length is accepted. */
     private static final Pattern SESSION_ID = Pattern.compile("^[\\x21-\\x7E]{1,256}$");
     private static final Pattern PROTOCOL = Pattern.compile("^[0-9A-Za-z.-]{1,32}$");
     private static final ScheduledExecutorService DEADLINES = Executors.newSingleThreadScheduledExecutor(task -> {
@@ -56,89 +57,104 @@ public class ForeignMcpClient {
         return thread;
     });
 
+    /** At most this many pages and entries of one list are read; what follows is dropped and the list is kept as far as it went. */
+    public static final int MAX_LIST_PAGES = 20;
+    public static final int MAX_LIST_ENTRIES = 500;
+
     private final HttpClient http;
     private final URI endpoint;
     private final Duration requestTimeout;
     private final long maxResponseBytes;
     private final AtomicInteger ids = new AtomicInteger();
 
-    public ForeignMcpClient(HttpClient http, ConnectorProperties.Foreign foreign) {
+    /**
+     * @param endpoint         the address every request goes to, always the one of the configuration
+     * @param requestTimeout   one deadline per exchange, covering the headers and the body
+     * @param maxResponseBytes the most one answer may have
+     */
+    public ForeignMcpClient(HttpClient http, URI endpoint, Duration requestTimeout, long maxResponseBytes) {
         this.http = http;
-        this.endpoint = endpoint(foreign);
-        this.requestTimeout = foreign.requestTimeout();
-        this.maxResponseBytes = foreign.maxResponseSize().toBytes();
+        this.endpoint = endpoint;
+        this.requestTimeout = requestTimeout;
+        this.maxResponseBytes = maxResponseBytes;
+    }
+
+    /** The address of the MCP endpoint as the configuration gives it; scheme, host and port never change after that. */
+    public static URI endpoint(ForeignUrl url) {
+        String host = url.host();
+        String text = url.scheme() + "://" + host + ":" + url.port() + (url.path().isEmpty() ? "/" : url.path());
+        try {
+            URI uri = new URI(text);
+            if (uri.getHost() == null || uri.getUserInfo() != null) {
+                throw new IllegalArgumentException("not a usable address");
+            }
+            return uri;
+        } catch (java.net.URISyntaxException ex) {
+            throw new IllegalArgumentException("not a usable address", ex);
+        }
     }
 
     /**
-     * The address every request goes to. The path may not change scheme, host or port of the base address: the credential of the user is
-     * sent there, and {@code //other-host/mcp} or {@code http://other-host/mcp} would send it elsewhere.
+     * Builds the HTTP client of one server: no redirects, no cookie handler (so a {@code Set-Cookie} of the foreign server is dropped and no
+     * {@code Cookie} is ever sent), HTTP/1.1 (the foreign servers are ordinary ASGI or servlet applications), the TLS context of that server.
+     * The context decides trust and the host name itself, so no endpoint identification is added on top.
      */
-    public static URI endpoint(ConnectorProperties.Foreign foreign) {
-        String path = foreign.mcpPath();
-        if (path == null || !path.matches("^/(?!/)[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$") || path.contains("..")) {
-            throw new IllegalStateException("aiwcorpo.mcp.connector.foreign.mcp-path must be an absolute path that starts with a single /");
-        }
-        URI base = foreign.url();
-        URI resolved = base.resolve(path);
-        if (!base.getScheme().equalsIgnoreCase(resolved.getScheme()) || !base.getHost().equalsIgnoreCase(resolved.getHost())
-                || base.getPort() != resolved.getPort() || resolved.getUserInfo() != null) {
-            throw new IllegalStateException("aiwcorpo.mcp.connector.foreign.mcp-path leaves the address of the foreign server");
-        }
-        return resolved;
-    }
-
-    /** Builds the HTTP client: no redirects, HTTP/1.1 (the foreign servers are ordinary ASGI or servlet applications), connect timeout. */
-    public static HttpClient httpClient(ConnectorProperties.Foreign foreign, javax.net.ssl.SSLContext tls) {
+    public static HttpClient httpClient(Duration connectTimeout, javax.net.ssl.SSLContext tls) {
         HttpClient.Builder builder = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER)
-                .version(HttpClient.Version.HTTP_1_1).connectTimeout(foreign.connectTimeout());
+                .version(HttpClient.Version.HTTP_1_1).connectTimeout(connectTimeout);
         if (tls != null) {
             builder.sslContext(tls);
-            javax.net.ssl.SSLParameters parameters = new javax.net.ssl.SSLParameters();
-            parameters.setEndpointIdentificationAlgorithm("HTTPS");
-            builder.sslParameters(parameters);
         }
         return builder.build();
     }
 
-    /** The tools the server lists for the given Authorization header (all pages). */
-    public List<ObjectNode> listTools(String authorization) {
-        try (Session session = open(authorization, null)) {
-            List<ObjectNode> tools = new ArrayList<>();
+    /** The tools the server lists, with the headers given (the discovery header, for the catalog). */
+    public List<ObjectNode> listTools(Map<String, String> headers) {
+        return list("tools/list", "tools", headers);
+    }
+
+    /** One list of the server, page by page up to {@link #MAX_LIST_PAGES} pages and {@link #MAX_LIST_ENTRIES} entries. */
+    public List<ObjectNode> list(String method, String key, Map<String, String> headers) {
+        try (Session session = open(headers, null)) {
+            List<ObjectNode> entries = new ArrayList<>();
             String cursor = null;
-            for (int page = 0; page < MAX_PAGES; page++) {
+            for (int page = 0; page < MAX_LIST_PAGES; page++) {
                 ObjectNode params = JSON.createObjectNode();
                 if (cursor != null) {
                     params.put("cursor", cursor);
                 }
-                JsonNode result = session.request("tools/list", params);
-                JsonNode list = result.path("tools");
+                JsonNode result = session.request(method, params);
+                JsonNode list = result.path(key);
                 if (!list.isArray()) {
                     throw new ForeignCallException(Kind.UNAVAILABLE, Reason.MALFORMED);
                 }
-                list.forEach(tool -> {
-                    if (tool.isObject()) {
-                        tools.add((ObjectNode) tool);
+                for (JsonNode entry : list) {
+                    if (entry.isObject()) {
+                        if (entries.size() >= MAX_LIST_ENTRIES) {
+                            return entries;
+                        }
+                        entries.add((ObjectNode) entry);
                     }
-                });
+                }
                 cursor = result.path("nextCursor").asString(null);
                 if (cursor == null || cursor.isEmpty()) {
-                    return tools;
+                    return entries;
                 }
             }
-            throw new ForeignCallException(Kind.UNAVAILABLE, Reason.MALFORMED);
+            return entries;
         }
     }
 
     /**
-     * Calls a tool as the user whose Authorization header is given.
+     * Calls a tool with the given headers (the one header of the auth template).
      *
      * @param requestId the platform's request id, passed as {@code X-Request-Id} so a line in the foreign server's log can be tied to the audit event
      * @return the {@code result} of the call
      * @throws ForeignCallException {@code DENIED} when the server answers with an error or an error result, {@code UNAUTHORIZED} when it does not
      *         accept the credential at the transport, {@code UNAVAILABLE} when it cannot be reached or answers nonsense
      */
-    public JsonNode callTool(String name, JsonNode arguments, String authorization, String requestId) {
-        try (Session session = open(authorization, requestId)) {
+    public JsonNode callTool(String name, JsonNode arguments, Map<String, String> headers, String requestId) {
+        try (Session session = open(headers, requestId)) {
             ObjectNode params = JSON.createObjectNode();
             params.put("name", name);
             params.set("arguments", arguments);
@@ -150,8 +166,8 @@ public class ForeignMcpClient {
         }
     }
 
-    private Session open(String authorization, String requestId) {
-        Session session = new Session(authorization, requestId);
+    private Session open(Map<String, String> headers, String requestId) {
+        Session session = new Session(headers, requestId);
         try {
             ObjectNode params = JSON.createObjectNode();
             params.put("protocolVersion", PROTOCOL_VERSION);
@@ -175,13 +191,13 @@ public class ForeignMcpClient {
 
     private final class Session implements AutoCloseable {
 
-        private final String authorization;
+        private final Map<String, String> headers;
         private final String requestId;
         private String sessionId;
         private String protocolVersion;
 
-        Session(String authorization, String requestId) {
-            this.authorization = authorization;
+        Session(Map<String, String> headers, String requestId) {
+            this.headers = headers;
             this.requestId = requestId;
         }
 
@@ -223,13 +239,32 @@ public class ForeignMcpClient {
                     .header("Accept", "application/json, text/event-stream")
                     .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));
             decorate(request);
-            return execute(request.build(), id);
+            return execute(request.build(), id, this::refuseServerRequest);
+        }
+
+        /** A request of the foreign server to the client (sampling, elicitation, roots, anything else) is answered with -32601 and never carried out. */
+        private void refuseServerRequest(JsonNode serverRequest) {
+            ObjectNode reply = JSON.createObjectNode();
+            reply.put("jsonrpc", "2.0");
+            reply.set("id", serverRequest.get("id"));
+            ObjectNode error = reply.putObject("error");
+            error.put("code", -32601);
+            error.put("message", "Method not found");
+            try {
+                HttpRequest.Builder request = HttpRequest.newBuilder(endpoint).timeout(requestTimeout)
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(reply.toString(), StandardCharsets.UTF_8));
+                decorate(request);
+                http.send(request.build(), HttpResponse.BodyHandlers.discarding());
+            } catch (IOException | RuntimeException ex) {
+                // The answer is a courtesy; the call goes on without it.
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
         }
 
         private void decorate(HttpRequest.Builder request) {
-            if (authorization != null && !authorization.isEmpty()) {
-                request.header("Authorization", authorization);
-            }
+            headers.forEach(request::header);
             if (requestId != null) {
                 request.header("X-Request-Id", requestId);
             }
@@ -262,7 +297,7 @@ public class ForeignMcpClient {
     }
 
     /** Sends the request and reads the answer within one deadline. {@code id} below zero is a notification: no body is expected. */
-    private Exchange execute(HttpRequest request, int id) {
+    private Exchange execute(HttpRequest request, int id, Consumer<JsonNode> serverRequests) {
         long deadline = System.nanoTime() + requestTimeout.toNanos();
         try {
             HttpResponse<InputStream> response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
@@ -280,7 +315,7 @@ public class ForeignMcpClient {
                     return new Exchange(sessionId, null);
                 }
                 String contentType = response.headers().firstValue("Content-Type").orElse("").toLowerCase(Locale.ROOT);
-                JsonNode answer = contentType.contains("text/event-stream") ? fromEvents(body, id) : fromJson(body, id);
+                JsonNode answer = contentType.contains("text/event-stream") ? fromEvents(body, id, serverRequests) : fromJson(body, id, serverRequests);
                 return new Exchange(sessionId, answer);
             } catch (IOException ex) {
                 throw new ForeignCallException(Kind.UNAVAILABLE, expired.get() ? Reason.TIMEOUT : Reason.UNREACHABLE);
@@ -326,7 +361,7 @@ public class ForeignMcpClient {
         }
     }
 
-    private static JsonNode fromJson(InputStream body, int id) throws IOException {
+    private static JsonNode fromJson(InputStream body, int id, Consumer<JsonNode> serverRequests) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         body.transferTo(out);
         String text = out.toString(StandardCharsets.UTF_8);
@@ -336,10 +371,16 @@ public class ForeignMcpClient {
         try {
             JsonNode node = JSON.readTree(text);
             if (node.isArray()) {
+                JsonNode found = null;
                 for (JsonNode element : node) {
                     if (isResponseTo(element, id)) {
-                        return element;
+                        found = element;
+                    } else if (isServerRequest(element)) {
+                        serverRequests.accept(element);
                     }
+                }
+                if (found != null) {
+                    return found;
                 }
                 throw new ForeignCallException(Kind.UNAVAILABLE, Reason.MALFORMED);
             }
@@ -356,13 +397,13 @@ public class ForeignMcpClient {
      * Events are separated by a blank line; the {@code data} lines of one event are joined with a newline. Reading stops at the response to
      * the request, so a server that keeps the stream open afterwards costs nothing.
      */
-    private static JsonNode fromEvents(InputStream body, int id) throws IOException {
+    private static JsonNode fromEvents(InputStream body, int id, Consumer<JsonNode> serverRequests) throws IOException {
         BufferedReader reader = new BufferedReader(new InputStreamReader(body, StandardCharsets.UTF_8));
         StringBuilder data = new StringBuilder();
         String line;
         while ((line = reader.readLine()) != null) {
             if (line.isEmpty()) {
-                JsonNode node = parseEvent(data, id);
+                JsonNode node = parseEvent(data, id, serverRequests);
                 if (node != null) {
                     return node;
                 }
@@ -375,24 +416,32 @@ public class ForeignMcpClient {
                 data.append(value.startsWith(" ") ? value.substring(1) : value);
             }
         }
-        JsonNode last = parseEvent(data, id);
+        JsonNode last = parseEvent(data, id, serverRequests);
         if (last == null) {
             throw new ForeignCallException(Kind.UNAVAILABLE, Reason.MALFORMED);
         }
         return last;
     }
 
-    private static JsonNode parseEvent(StringBuilder data, int id) {
+    private static JsonNode parseEvent(StringBuilder data, int id, Consumer<JsonNode> serverRequests) {
         if (data.isEmpty()) {
             return null;
         }
         try {
             JsonNode node = JSON.readTree(data.toString());
+            if (isServerRequest(node)) {
+                serverRequests.accept(node);
+                return null;
+            }
             return isResponseTo(node, id) ? node : null;
         } catch (JacksonException ex) {
             // An event that is not JSON is not the response; the next one may be.
             return null;
         }
+    }
+
+    private static boolean isServerRequest(JsonNode node) {
+        return node.isObject() && node.path("method").isString() && node.has("id") && !node.get("id").isNull();
     }
 
     private static boolean isResponseTo(JsonNode node, int id) {

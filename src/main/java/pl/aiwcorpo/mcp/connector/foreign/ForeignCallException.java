@@ -9,13 +9,14 @@ public final class ForeignCallException extends RuntimeException {
     /**
      * What the client may be told: {@code DENIED} is the constant {@code not_found_or_denied}, {@code UNAUTHORIZED} is
      * {@code credential_required} (the foreign server did not accept the header with the user's credential: the user reconnects the account),
-     * {@code UNAVAILABLE} is {@code upstream_unavailable}, {@code OVERSIZE} is {@code internal_error}.
+     * {@code UNAVAILABLE} is {@code upstream_unavailable}, {@code OVERSIZE} and {@code INTERNAL} are {@code internal_error}.
      */
     public enum Kind {
         DENIED,
         UNAUTHORIZED,
         UNAVAILABLE,
-        OVERSIZE
+        OVERSIZE,
+        INTERNAL
     }
 
     /**
@@ -34,7 +35,11 @@ public final class ForeignCallException extends RuntimeException {
         TIMEOUT("timeout"),
         OVERSIZE("oversize"),
         MALFORMED("malformed"),
-        CREDENTIAL_REJECTED("credential_rejected");
+        CREDENTIAL_REJECTED("credential_rejected"),
+        CREDENTIAL_VALUE_INVALID("credential_value_invalid"),
+        ADDRESS_REFUSED("address_refused"),
+        AUTH_MODE_UNSUPPORTED("auth_mode_unsupported"),
+        CREDENTIAL_TYPE_MISMATCH("credential_type_mismatch");
 
         private final String label;
 

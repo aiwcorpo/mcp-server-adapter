@@ -9,14 +9,15 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.InstantSource;
 import java.time.temporal.ChronoUnit;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import pl.aiwcorpo.mcp.connector.address.AddressRule;
+import pl.aiwcorpo.mcp.connector.catalog.Catalog;
 import pl.aiwcorpo.mcp.connector.registry.ConfigDecisions.Replacement;
 import pl.aiwcorpo.mcp.connector.registry.ConfigDecisions.Version;
 import pl.aiwcorpo.mcp.connector.tls.CertificateView;
@@ -63,16 +64,51 @@ public final class ConnectorServerRegistry implements ConnectorRegistry {
     private final TrustedAuthorities authorities;
     private final List<String> ownRefused;
     private final Budget budget;
+    private final Function<ServerConfig, ServerRuntime> runtimes;
+    private final Catalogs catalogs;
+
+    /** What the registry asks of the catalog builder: start building for a runtime, stop for a server. */
+    public interface Catalogs {
+
+        void watch(ServerRuntime runtime);
+
+        void forget(String serverId);
+    }
 
     public ConnectorServerRegistry(InstantSource clock, ConnectorPolicyData policyData, LegProbe probe, TrustedAuthorities authorities,
-                                   List<String> ownRefused, Budget budget) {
+                                   List<String> ownRefused, Budget budget, Function<ServerConfig, ServerRuntime> runtimes, Catalogs catalogs) {
         this.clock = clock;
         this.policyData = policyData;
         this.probe = probe;
         this.authorities = authorities;
         this.ownRefused = List.copyOf(ownRefused);
         this.budget = budget;
+        this.runtimes = runtimes;
+        this.catalogs = catalogs;
         new AddressRule(this.ownRefused);
+    }
+
+    /** A registry that builds no catalogs, for the tests of the push itself. */
+    public ConnectorServerRegistry(InstantSource clock, ConnectorPolicyData policyData, LegProbe probe, TrustedAuthorities authorities,
+                                   List<String> ownRefused, Budget budget) {
+        this(clock, policyData, probe, authorities, ownRefused, budget,
+                config -> ServerRuntime.create(config, ownRefused, authorities), new Catalogs() {
+                    @Override
+                    public void watch(ServerRuntime runtime) {
+                    }
+
+                    @Override
+                    public void forget(String serverId) {
+                    }
+                });
+    }
+
+    /** The runtime of a server that has a configuration now; the application serves its calls from it. */
+    public Optional<ServerRuntime> runtime(String serverId) {
+        synchronized (lock) {
+            Held current = heldNow(serverId);
+            return current == null ? Optional.empty() : Optional.of(current.runtime);
+        }
     }
 
     private static Schema schema(String location) {
@@ -83,12 +119,12 @@ public final class ConnectorServerRegistry implements ConnectorRegistry {
 
     private static final class Held {
         final ServerConfig config;
+        final ServerRuntime runtime;
         volatile Instant renewedAt;
-        volatile LegObservation.Result leg;
-        volatile Instant checkedAt;
 
-        Held(ServerConfig config, Instant renewedAt) {
+        Held(ServerConfig config, ServerRuntime runtime, Instant renewedAt) {
             this.config = config;
+            this.runtime = runtime;
             this.renewedAt = renewedAt;
         }
     }
@@ -111,10 +147,14 @@ public final class ConnectorServerRegistry implements ConnectorRegistry {
         }
     }
 
-    /** Empty until the catalog of the server is built, which answers {@code 503 catalog_pending}. */
+    /** Empty until a catalog of the server was built, which answers {@code 503 catalog_pending}; a failed rebuild leaves the last good manifest. */
     @Override
     public Optional<String> manifest(String serverId) {
-        return Optional.empty();
+        synchronized (lock) {
+            Held current = heldNow(serverId);
+            Catalog catalog = current == null ? null : current.runtime.catalog();
+            return catalog == null ? Optional.empty() : Optional.of(catalog.manifest());
+        }
     }
 
     @Override
@@ -138,8 +178,11 @@ public final class ConnectorServerRegistry implements ConnectorRegistry {
             decision = ConfigDecisions.replacement(current == null ? null : new Version(current.config.configId(), current.config.revision()),
                     tombstone == null ? null : tombstone.version(), new Version(config.configId(), config.revision()));
             if (decision.accepted()) {
-                accepted = new Held(config, clock.instant());
-                held.put(serverId, accepted);
+                accepted = new Held(config, runtimes.apply(config), clock.instant());
+                Held replaced = held.put(serverId, accepted);
+                if (replaced != null) {
+                    replaced.runtime.shutDown();
+                }
                 tombstones.remove(serverId);
             } else {
                 accepted = decision.renewsTtl() ? current : null;
@@ -150,6 +193,9 @@ public final class ConnectorServerRegistry implements ConnectorRegistry {
         }
         if (accepted != null) {
             observe(accepted);
+            if (decision.accepted()) {
+                catalogs.watch(accepted.runtime);
+            }
         }
         LOG.info("event=connector_config_push serverId={} revision={} accepted={}", serverId, config.revision(), decision.accepted());
         Held answering = accepted != null ? accepted : current;
@@ -162,6 +208,7 @@ public final class ConnectorServerRegistry implements ConnectorRegistry {
             Held current = heldNow(serverId);
             if (current != null) {
                 held.remove(serverId);
+                drop(serverId, current);
                 tombstones.put(serverId, new Tombstone(new Version(current.config.configId(), current.config.revision()),
                         clock.instant().plus(TERM)));
             }
@@ -185,11 +232,17 @@ public final class ConnectorServerRegistry implements ConnectorRegistry {
         Held current = held.get(serverId);
         if (current != null && !clock.instant().isBefore(current.renewedAt.plus(TERM))) {
             held.remove(serverId);
+            drop(serverId, current);
             policyData.forget(serverId);
             LOG.info("event=connector_config_expired serverId={}", serverId);
             return null;
         }
         return current;
+    }
+
+    private void drop(String serverId, Held dropped) {
+        catalogs.forget(serverId);
+        dropped.runtime.shutDown();
     }
 
     private Tombstone tombstoneNow(String serverId) {
@@ -203,12 +256,8 @@ public final class ConnectorServerRegistry implements ConnectorRegistry {
 
     private void observe(Held target) {
         ServerConfig config = target.config;
-        List<String> refused = new ArrayList<>(config.refusedByGateway());
-        refused.addAll(ownRefused);
         Duration limit = config.requestTimeout().compareTo(MAX_PROBE) < 0 ? config.requestTimeout() : MAX_PROBE;
-        LegObservation.Result result = probe.probe(config.url(), new AddressRule(refused), config.approved(), limit);
-        target.leg = result;
-        target.checkedAt = clock.instant();
+        target.runtime.observed(probe.probe(config.url(), target.runtime.rule(), config.approved(), limit), clock.instant());
     }
 
     private ObjectNode ack(ServerConfig offered, Replacement decision, Held answering) {
@@ -217,10 +266,10 @@ public final class ConnectorServerRegistry implements ConnectorRegistry {
         ack.put("accepted", decision.accepted());
         ack.put("configId", offered.configId());
         ack.put("trustDigest", authorities.digest());
-        LegObservation.Result leg = answering == null ? null : answering.leg;
+        LegObservation.Result leg = answering == null ? null : answering.runtime.leg();
         ObjectNode foreign = ack.putObject("foreign");
         foreign.put("status", leg == null ? LegObservation.UNREACHABLE : leg.status());
-        foreign.put("checkedAt", (answering == null || answering.checkedAt == null ? clock.instant() : answering.checkedAt)
+        foreign.put("checkedAt", (answering == null || answering.runtime.checkedAt() == null ? clock.instant() : answering.runtime.checkedAt())
                 .truncatedTo(ChronoUnit.SECONDS).toString());
         if (leg == null || leg.certificate() == null) {
             foreign.putNull("certificate");
@@ -236,17 +285,23 @@ public final class ConnectorServerRegistry implements ConnectorRegistry {
             node.put("validatesAsCa", certificate.validatesAsCa());
         }
         ObjectNode catalog = ack.putObject("catalog");
-        catalog.put("status", "pending");
-        catalog.putNull("builtAt");
-        catalog.put("skipped", 0);
+        ServerRuntime runtime = answering == null ? null : answering.runtime;
+        catalog.put("status", runtime == null ? "pending" : runtime.catalogStatus());
+        if (runtime == null || runtime.catalogBuiltAt() == null) {
+            catalog.putNull("builtAt");
+        } else {
+            catalog.put("builtAt", runtime.catalogBuiltAt().truncatedTo(ChronoUnit.SECONDS).toString());
+        }
+        catalog.put("skipped", runtime == null ? 0 : runtime.catalogSkipped());
         ServerConfig active = answering == null ? offered : answering.config;
-        ack.put("discovery", discovery(active, leg));
+        String built = runtime == null ? null : runtime.catalogDiscovery();
+        ack.put("discovery", built != null ? built : discovery(active, leg));
         return ack;
     }
 
     private static String discovery(ServerConfig config, LegObservation.Result leg) {
         boolean validatesAsCa = leg != null && leg.certificate() != null && leg.certificate().validatesAsCa();
-        return DiscoveryDecision.decide(config.hasDiscovery(), config.approved() != null, validatesAsCa, false).discovery();
+        return DiscoveryDecision.decide(config.discovery() != null, config.approved() != null, validatesAsCa, false).discovery();
     }
 
     private ServerConfig parse(String serverId, long tokenRevision, byte[] body) {

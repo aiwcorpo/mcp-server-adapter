@@ -78,6 +78,23 @@ public final class ForeignLegProbe implements LegProbe {
         return new LegObservation.Result(LegObservation.UNREACHABLE, null);
     }
 
+    /**
+     * Whether the address rule allows every address the host of the URL stands for now. Asked before each operation on a foreign server, so a name
+     * that began to point at an address the rule refuses stops being used. The name is resolved again by the HTTP client; the JVM caches the answer,
+     * which makes the window between the check and the connection short but not nil.
+     */
+    public static boolean allows(ForeignUrl url, AddressRule rule, Duration timeout) {
+        return switch (rule.classifyHost(url.host())) {
+            case AddressRule.Malformed malformed -> false;
+            case AddressRule.Literal literal -> literal.decision().allowed();
+            case AddressRule.Name name -> {
+                List<InetAddress> resolved = resolve(name.host(), timeout);
+                yield resolved != null && !resolved.isEmpty()
+                        && rule.hostDecision(resolved.stream().map(InetAddress::getHostAddress).toList()).allowed();
+            }
+        };
+    }
+
     private static LegObservation.Result plain(Approved approved) {
         if (approved != null && !approved.mode().equals("plain")) {
             return new LegObservation.Result(LegObservation.TLS_HANDSHAKE_FAILED, null);

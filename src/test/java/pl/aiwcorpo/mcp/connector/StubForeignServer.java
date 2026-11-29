@@ -7,7 +7,9 @@ import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -59,6 +61,7 @@ public final class StubForeignServer implements AutoCloseable {
     }
 
     private final HttpServer server;
+    private final String host;
     private final List<Call> calls = new CopyOnWriteArrayList<>();
     private final List<String> authorizations = new CopyOnWriteArrayList<>();
     private final List<String> deletes = new CopyOnWriteArrayList<>();
@@ -70,6 +73,15 @@ public final class StubForeignServer implements AutoCloseable {
     private volatile String redirectTo;
     private volatile Stream stream = Stream.NORMAL;
     private volatile String sessionIdToSend;
+    private final List<Map<String, String>> requests = new CopyOnWriteArrayList<>();
+    private final List<JsonNode> replies = new CopyOnWriteArrayList<>();
+    private final AtomicInteger inFlight = new AtomicInteger();
+    private final AtomicInteger peakInFlight = new AtomicInteger();
+    private volatile String requiredHeader = "Authorization";
+    private volatile boolean setCookie;
+    private volatile String serverRequestMethod;
+    private volatile long callDelayMillis;
+    private volatile int pageSize;
 
     /** How the stub treats an event stream: normally, or never sends the response, or sends it and keeps the stream open. */
     public enum Stream {
@@ -80,8 +92,14 @@ public final class StubForeignServer implements AutoCloseable {
     }
 
     public StubForeignServer() {
+        this(InetAddress.getLoopbackAddress().getHostAddress());
+    }
+
+    /** Binds the given address, for the tests that go through the address rule and so cannot use loopback. */
+    public StubForeignServer(String bindAddress) {
         try {
-            server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+            host = bindAddress;
+            server = HttpServer.create(new InetSocketAddress(InetAddress.getByName(bindAddress), 0), 0);
         } catch (IOException ex) {
             throw new IllegalStateException(ex);
         }
@@ -91,7 +109,55 @@ public final class StubForeignServer implements AutoCloseable {
     }
 
     public String url() {
-        return "http://127.0.0.1:" + server.getAddress().getPort();
+        return "http://" + host + ":" + server.getAddress().getPort();
+    }
+
+    /** The address of the MCP endpoint, with its path. */
+    public String mcpUrl() {
+        return url() + "/mcp";
+    }
+
+    /** The header the stub insists on, for a template that is not {@code Authorization}. */
+    public StubForeignServer requireHeader(String name) {
+        this.requiredHeader = name;
+        return this;
+    }
+
+    /** Sets a cookie in the answer to {@code initialize}, to see that it is never sent back. */
+    public StubForeignServer setCookie(boolean value) {
+        this.setCookie = value;
+        return this;
+    }
+
+    /** Sends a request of the server to the client (this method) before the answer of every {@code tools/call}. */
+    public StubForeignServer serverRequest(String method) {
+        this.serverRequestMethod = method;
+        return this;
+    }
+
+    /** Lists tools in pages of this size with a {@code nextCursor}; 0 lists them all at once. */
+    public StubForeignServer pageSize(int value) {
+        this.pageSize = value;
+        return this;
+    }
+
+    public StubForeignServer callDelayMillis(long value) {
+        this.callDelayMillis = value;
+        return this;
+    }
+
+    /** The headers of every request, names in lower case, the first value of each. */
+    public List<Map<String, String>> requests() {
+        return List.copyOf(requests);
+    }
+
+    /** Answers the client sent to requests of the server. */
+    public List<JsonNode> clientReplies() {
+        return List.copyOf(replies);
+    }
+
+    public int peakInFlight() {
+        return peakInFlight.get();
     }
 
     public StubForeignServer tools(List<ObjectNode> tools) {
@@ -145,7 +211,12 @@ public final class StubForeignServer implements AutoCloseable {
     public void reset() {
         calls.clear();
         authorizations.clear();
+        requests.clear();
+        replies.clear();
         deletes.clear();
+        callDelayMillis = 0;
+        pageSize = 0;
+        serverRequestMethod = null;
         handler = call -> Reply.text("ok");
         redirectTo = null;
         stream = Stream.NORMAL;
@@ -156,20 +227,32 @@ public final class StubForeignServer implements AutoCloseable {
         try (exchange) {
             String authorization = exchange.getRequestHeaders().getFirst("Authorization");
             authorizations.add(String.valueOf(authorization));
+            Map<String, String> seen = new LinkedHashMap<>();
+            exchange.getRequestHeaders().forEach((name, values) -> seen.put(name.toLowerCase(java.util.Locale.ROOT), values.getFirst()));
+            requests.add(seen);
+            String required = exchange.getRequestHeaders().getFirst(requiredHeader);
             if ("DELETE".equals(exchange.getRequestMethod())) {
                 deletes.add(String.valueOf(exchange.getRequestHeaders().getFirst("Mcp-Session-Id")));
                 exchange.sendResponseHeaders(200, -1);
                 return;
             }
             byte[] raw = exchange.getRequestBody().readAllBytes();
-            if (requireAuthorization && authorization == null) {
+            if (requireAuthorization && required == null) {
                 send(exchange, 401, "application/json", "{\"error\": \"Authentication required\"}");
                 return;
             }
             JsonNode request = JSON.readTree(new String(raw, StandardCharsets.UTF_8));
             String method = request.path("method").asString("");
+            if (method.isEmpty()) {
+                replies.add(request);
+                exchange.sendResponseHeaders(202, -1);
+                return;
+            }
             switch (method) {
                 case "initialize" -> {
+                    if (setCookie) {
+                        exchange.getResponseHeaders().add("Set-Cookie", "stub=1; Path=/");
+                    }
                     exchange.getResponseHeaders().add("Mcp-Session-Id",
                             sessionIdToSend != null ? sessionIdToSend : "stub-session-" + sessions.incrementAndGet());
                     ObjectNode result = JSON.createObjectNode();
@@ -181,7 +264,12 @@ public final class StubForeignServer implements AutoCloseable {
                 case "notifications/initialized" -> exchange.sendResponseHeaders(202, -1);
                 case "tools/list" -> {
                     ObjectNode result = JSON.createObjectNode();
-                    result.putArray("tools").addAll(tools);
+                    int from = pageSize > 0 ? request.path("params").path("cursor").asInt(0) : 0;
+                    int to = pageSize > 0 ? Math.min(tools.size(), from + pageSize) : tools.size();
+                    result.putArray("tools").addAll(tools.subList(from, to));
+                    if (pageSize > 0 && to < tools.size()) {
+                        result.put("nextCursor", String.valueOf(to));
+                    }
                     respond(exchange, request, result.toString());
                 }
                 case "tools/call" -> call(exchange, request, authorization);
@@ -200,6 +288,23 @@ public final class StubForeignServer implements AutoCloseable {
                 authorization, exchange.getRequestHeaders().getFirst("X-Request-Id"),
                 exchange.getRequestHeaders().getFirst("Mcp-Session-Id"));
         calls.add(call);
+        int now = inFlight.incrementAndGet();
+        peakInFlight.accumulateAndGet(now, Math::max);
+        try {
+            callAnswered(exchange, request, call);
+        } finally {
+            inFlight.decrementAndGet();
+        }
+    }
+
+    private void callAnswered(HttpExchange exchange, JsonNode request, Call call) throws IOException {
+        if (callDelayMillis > 0) {
+            try {
+                Thread.sleep(callDelayMillis);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        }
         if (stream != Stream.NORMAL) {
             streamBadly(exchange, request, handler.apply(call));
             return;
@@ -246,7 +351,9 @@ public final class StubForeignServer implements AutoCloseable {
             envelope.set("result", body);
         }
         if (eventStream) {
-            String notification = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{\"level\":\"info\"}}";
+            String notification = serverRequestMethod != null && request.path("method").asString("").equals("tools/call")
+                    ? "{\"jsonrpc\":\"2.0\",\"id\":900,\"method\":\"" + serverRequestMethod + "\",\"params\":{}}"
+                    : "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{\"level\":\"info\"}}";
             send(exchange, 200, "text/event-stream",
                     "event: message\ndata: " + notification + "\n\nevent: message\ndata: " + envelope + "\n\n");
         } else {

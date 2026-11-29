@@ -7,7 +7,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
-import pl.aiwcorpo.mcp.connector.config.ConnectorProperties;
+import pl.aiwcorpo.mcp.connector.config.SchemaLimits;
 import pl.aiwcorpo.mcp.platform.text.TextHygiene;
 import pl.aiwcorpo.mcp.platform.text.UntrustedText;
 import tools.jackson.databind.JsonNode;
@@ -36,10 +36,10 @@ public final class SchemaTightener {
     private static final Pattern PROPERTY_NAME = Pattern.compile("^[A-Za-z0-9_.-]{1,64}$");
     private static final int MAX_ENUM_VALUES = 500;
 
-    private final ConnectorProperties.Limits limits;
+    private final SchemaLimits limits;
     private int nodes;
 
-    public SchemaTightener(ConnectorProperties.Limits limits) {
+    public SchemaTightener(SchemaLimits limits) {
         this.limits = limits;
     }
 
