@@ -467,4 +467,73 @@ class ConnectorServingTest {
         assertThat(error.get("error").asString()).isEqualTo("upstream_unavailable");
         assertThat(wiki.calls()).isEmpty();
     }
+
+    private StubForeignServer secure(Path store) {
+        StubForeignServer created = new StubForeignServer(ADDRESS, TestCertificates.serverContext(store));
+        created.requireAuthorization(false).tools(Fixtures.atlassianTools()).onCall(call -> Reply.text("{\"key\":\"ABC-1\"}"));
+        stubs.add(created);
+        return created;
+    }
+
+    private ObjectNode secureConfig(StubForeignServer foreign, String mode, String fingerprint) {
+        ObjectNode body = ConfigBodies.of(WIKI, "wiki", configId, REVISION, foreign.mcpUrl(), false);
+        ((ObjectNode) body.get("tools")).put("stripPrefix", "jira_");
+        ((ObjectNode) body.at("/auth/header")).put("template", "Token {credential}");
+        return mode == null ? body : ConfigBodies.approved(body, mode, fingerprint);
+    }
+
+    @Test
+    void aPinnedCertificateIsTheOnlyOneTheCallsAcceptAndTheTrustIsNotSharedWithAnotherPin() throws Exception {
+        StubForeignServer pinnedServer = secure(CERTIFICATES.selfSigned);
+        String right = TestCertificates.fingerprintOf(CERTIFICATES.selfSigned);
+        push(secureConfig(pinnedServer, "pinned", right));
+        pushPolicyData(WIKI, List.of(CLIENT));
+        waitForManifest(WIKI);
+
+        JsonNode served = call(WIKI, "get_issue", "{\"issue_key\":\"ABC-1\"}", credential("alice-pat"));
+        assertThat(served.at("/result/isError").isMissingNode()).isTrue();
+        assertThat(pinnedServer.calls()).hasSize(1);
+
+        ObjectNode otherPin = ConfigBodies.approved(secureConfig(pinnedServer, null, null), "pinned", TestCertificates.fingerprintOf(CERTIFICATES.signed));
+        otherPin.put("revision", REVISION + 1);
+        JsonNode ack = push(otherPin);
+        assertThat(ack.at("/foreign/status").asString()).isEqualTo("certificate_changed");
+        pushPolicyData(WIKI, List.of(CLIENT));
+        JsonNode refused = errorOf(rpc(WIKI, "tools/call", "{\"name\":\"get_issue\",\"arguments\":{\"issue_key\":\"ABC-1\"}}",
+                user(WIKI).tool("get_issue"), credential("alice-pat")));
+        assertThat(refused.get("error").asString()).isEqualTo("upstream_unavailable");
+        assertThat(pinnedServer.calls()).hasSize(1);
+        assertThat(manifest(WIKI).statusCode()).isEqualTo(503);
+    }
+
+    @Test
+    void caModeAcceptsAChainOfTheTrustedAuthorityAndRefusesASelfSignedCertificate() throws Exception {
+        StubForeignServer signedServer = secure(CERTIFICATES.signed);
+        push(secureConfig(signedServer, "ca", null));
+        pushPolicyData(WIKI, List.of(CLIENT));
+        waitForManifest(WIKI);
+        assertThat(call(WIKI, "get_issue", "{\"issue_key\":\"ABC-1\"}", credential("alice-pat")).at("/result/isError").isMissingNode()).isTrue();
+
+        StubForeignServer selfSignedServer = secure(CERTIFICATES.selfSigned);
+        ObjectNode other = secureConfig(selfSignedServer, "ca", null);
+        other.put("revision", REVISION + 1);
+        assertThat(push(other).at("/foreign/status").asString()).isEqualTo("certificate_changed");
+        assertThat(selfSignedServer.calls()).isEmpty();
+        assertThat(manifest(WIKI).statusCode()).isEqualTo(503);
+    }
+
+    @Test
+    void beforeTheApprovalOnlyTheCatalogIsBuiltAndNoCallGoesOut() throws Exception {
+        StubForeignServer selfSignedServer = secure(CERTIFICATES.selfSigned);
+        push(secureConfig(selfSignedServer, null, null));
+        pushPolicyData(WIKI, List.of(CLIENT));
+
+        assertThat(waitForManifest(WIKI).get("tools")).hasSize(7);
+        HttpResponse<String> response = send("POST", "/s/" + WIKI + "/mcp", new HashMap<>(user(WIKI).tool("get_issue").mint().headers()),
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"get_issue\",\"arguments\":{}}}".getBytes(StandardCharsets.UTF_8));
+        assertThat(response.statusCode()).isEqualTo(503);
+        assertThat(response.body()).isEqualTo("{\"error\":\"connection_not_approved\"}");
+        assertThat(selfSignedServer.calls()).isEmpty();
+        assertThat(selfSignedServer.requests()).allSatisfy(headers -> assertThat(headers).doesNotContainKey("authorization"));
+    }
 }
