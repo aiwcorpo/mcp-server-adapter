@@ -135,6 +135,20 @@ class SchemaTightenerTest {
     }
 
     @Test
+    void aPatternThatRepeatsAGroupThatRepeatsIsDropped() {
+        ObjectNode schema = tighten("""
+                {"type":"object","properties":{"a":{"type":"string","pattern":"^(a+)+$"},"b":{"type":"string","pattern":"^((ab)*c)*$"},
+                 "c":{"type":"string","pattern":"^([a-z]{2,4}-)?[0-9]+$"},"d":{"type":"string","pattern":"^(abc|def)+$"}}}""")
+                .schema().orElseThrow();
+
+        assertThat(schema.at("/properties/a").has("pattern")).isFalse();
+        assertThat(schema.at("/properties/a/maxLength").asInt()).isEqualTo(4096);
+        assertThat(schema.at("/properties/b").has("pattern")).isFalse();
+        assertThat(schema.at("/properties/c").has("pattern")).isTrue();
+        assertThat(schema.at("/properties/d").has("pattern")).isTrue();
+    }
+
+    @Test
     void anEnumNeedsNoLength() {
         ObjectNode schema = tighten("""
                 {"type":"object","properties":{"kind":{"type":"string","enum":["a","b"]}}}""").schema().orElseThrow();

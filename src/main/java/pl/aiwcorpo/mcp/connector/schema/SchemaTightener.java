@@ -277,7 +277,7 @@ public final class SchemaTightener {
             out.put("minLength", min.asLong());
         }
         String pattern = flat.path("pattern").asString(null);
-        if (pattern != null && anchored(pattern) && compiles(pattern)) {
+        if (pattern != null && anchored(pattern) && compiles(pattern) && !nestedQuantifier(pattern)) {
             out.put("pattern", pattern);
         }
         return out;
@@ -440,6 +440,42 @@ public final class SchemaTightener {
             }
         }
         return true;
+    }
+
+    /**
+     * A repeated group that itself repeats something, such as {@code (a+)+}: java.util.regex backtracks exponentially on it, and the arguments
+     * are checked on the request thread. Such a pattern is dropped like an unanchored one; the length limit of the string stays.
+     */
+    static boolean nestedQuantifier(String pattern) {
+        java.util.ArrayDeque<Boolean> groups = new java.util.ArrayDeque<>();
+        boolean inClass = false;
+        for (int i = 0; i < pattern.length(); i++) {
+            char c = pattern.charAt(i);
+            if (c == '\\') {
+                i++;
+            } else if (inClass) {
+                inClass = c != ']';
+            } else if (c == '[') {
+                inClass = true;
+            } else if (c == '(') {
+                groups.push(false);
+            } else if (c == ')' && !groups.isEmpty()) {
+                boolean repeatsInside = groups.pop();
+                char next = i + 1 < pattern.length() ? pattern.charAt(i + 1) : ' ';
+                boolean repeated = next == '+' || next == '*' || next == '{';
+                if (repeatsInside && repeated) {
+                    return true;
+                }
+                if (repeatsInside && !groups.isEmpty()) {
+                    groups.pop();
+                    groups.push(true);
+                }
+            } else if ((c == '+' || c == '*' || c == '{') && !groups.isEmpty()) {
+                groups.pop();
+                groups.push(true);
+            }
+        }
+        return false;
     }
 
     private static boolean compiles(String pattern) {
