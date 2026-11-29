@@ -345,18 +345,41 @@ class ConnectorServingTest {
     }
 
     @Test
-    void aModeThatThisVersionDoesNotKnowIsRefusedNotSentWithoutAHeader() throws Exception {
+    void aServiceAccountCredentialGoesThroughTheSameTemplate() throws Exception {
         ObjectNode body = config(WIKI, "wiki", wiki);
         ((ObjectNode) body.get("auth")).put("mode", "service-account");
         push(body);
         pushPolicyData(WIKI, List.of(CLIENT));
+        assertThat(waitForManifest(WIKI).at("/credential/acceptedTypes/0").asString()).isEqualTo("service-account");
+
+        JsonNode response = rpc(WIKI, "tools/call", "{\"name\":\"get_issue\",\"arguments\":{\"issue_key\":\"ABC-1\"}}",
+                user(WIKI).tool("get_issue"), Map.of("X-MCP-Credential", "Bearer svc-token", "X-MCP-Credential-Type", "service-account"));
+
+        assertThat(response.at("/result/isError").isMissingNode()).isTrue();
+        assertThat(wiki.calls()).singleElement().satisfies(seen -> assertThat(seen.authorization()).isEqualTo("Token svc-token"));
+    }
+
+    @Test
+    void theDiscoveryHeaderGoesWithTheListsOnlyAndTheCredentialWithTheCallsOnly() throws Exception {
+        wiki.requireAuthorization(true).requireHeader("X-Discovery-Key");
+        ObjectNode body = config(WIKI, "wiki", wiki);
+        ConfigBodies.withDiscovery(body);
+        JsonNode ack = push(body);
+        assertThat(ack.get("discovery").asString()).isEqualTo("sent");
+        pushPolicyData(WIKI, List.of(CLIENT));
         waitForManifest(WIKI);
+        wiki.requireAuthorization(false);
 
-        JsonNode error = errorOf(rpc(WIKI, "tools/call", "{\"name\":\"get_issue\",\"arguments\":{\"issue_key\":\"ABC-1\"}}",
-                user(WIKI).tool("get_issue"), Map.of("X-MCP-Credential", "Bearer x", "X-MCP-Credential-Type", "service-account")));
+        call(WIKI, "get_issue", "{\"issue_key\":\"ABC-1\"}", credential("alice-pat"));
 
-        assertThat(error.get("error").asString()).isEqualTo("internal_error");
-        assertThat(wiki.calls()).isEmpty();
+        List<Map<String, String>> requests = wiki.requests();
+        List<Map<String, String>> lists = requests.stream().filter(headers -> headers.containsKey("x-discovery-key")).toList();
+        assertThat(lists).isNotEmpty().allSatisfy(headers -> {
+            assertThat(headers.get("x-discovery-key")).isEqualTo("discovery-secret-value");
+            assertThat(headers).doesNotContainKey("authorization");
+        });
+        assertThat(requests.stream().filter(headers -> "Token alice-pat".equals(headers.get("authorization"))))
+                .isNotEmpty().allSatisfy(headers -> assertThat(headers).doesNotContainKey("x-discovery-key"));
     }
 
     @Test

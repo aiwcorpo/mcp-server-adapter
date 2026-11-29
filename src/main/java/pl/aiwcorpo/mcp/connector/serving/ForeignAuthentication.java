@@ -12,9 +12,12 @@ import pl.aiwcorpo.mcp.platform.security.BackendCredential;
 import pl.aiwcorpo.mcp.platform.security.CredentialRequiredException;
 
 /**
- * The authentication modes the connector can put on a call to a foreign server. A mode is one {@link Mode}; the ones listed here are the ones
- * that exist, and a configuration that names any other is refused when a call needs it ({@code internal_error}, reason
- * {@code auth_mode_unsupported}), never sent without a header. A new mode is a class and a line in {@link #standard()}.
+ * The authentication modes the connector can put on a call to a foreign server. A mode is one {@link Mode}. Every mode with a credential gets it
+ * from the gateway in {@code X-MCP-Credential} (the broker and the token exchange are the gateway's side) and puts it in the header of the
+ * template, so {@code user-secret}, {@code service-account} and {@code token-exchange} share one handler; {@code none} sends no header. A
+ * configuration that names a mode nobody registered is refused when a call needs it ({@code internal_error}, reason {@code auth_mode_unsupported}),
+ * never sent without a header. A mode that needs more than the template, an added request parameter for instance, is one more class and one more
+ * line in {@link #standard()}.
  */
 final class ForeignAuthentication {
 
@@ -34,7 +37,8 @@ final class ForeignAuthentication {
     }
 
     static ForeignAuthentication standard() {
-        return new ForeignAuthentication(List.of(new NoHeader(), new CredentialTemplate("user-secret", BackendCredential.Type.USER_SECRET)));
+        return new ForeignAuthentication(List.of(new NoHeader(), new CredentialTemplate("user-secret"), new CredentialTemplate("service-account"),
+                new CredentialTemplate("token-exchange")));
     }
 
     Map<String, String> headers(ServerConfig config, Optional<BackendCredential> credential) {
@@ -63,11 +67,9 @@ final class ForeignAuthentication {
     private static final class CredentialTemplate implements Mode {
 
         private final String name;
-        private final BackendCredential.Type type;
 
-        CredentialTemplate(String name, BackendCredential.Type type) {
+        CredentialTemplate(String name) {
             this.name = name;
-            this.type = type;
         }
 
         @Override
@@ -78,9 +80,6 @@ final class ForeignAuthentication {
         @Override
         public Map<String, String> headers(ServerConfig.Auth auth, Optional<BackendCredential> credential, String system) {
             BackendCredential present = credential.orElseThrow(() -> new CredentialRequiredException(system));
-            if (present.type() != type) {
-                throw new ForeignCallException(Kind.INTERNAL, Reason.CREDENTIAL_TYPE_MISMATCH);
-            }
             String value = HeaderTemplate.render(auth.template(), present.scheme().wireName(), present.value())
                     .orElseThrow(() -> new ForeignCallException(Kind.INTERNAL, Reason.CREDENTIAL_VALUE_INVALID));
             return Map.of(auth.headerName(), value);

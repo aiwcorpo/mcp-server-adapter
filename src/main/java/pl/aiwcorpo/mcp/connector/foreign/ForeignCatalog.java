@@ -94,6 +94,11 @@ public final class ForeignCatalog {
         if (tool.path("inputSchema").path("properties").has("confirmation_code")) {
             return "declares confirmation_code, which belongs to the gateway";
         }
+        for (String combinator : List.of("anyOf", "oneOf", "allOf", "not", "if", "then", "else")) {
+            if (tool.path("inputSchema").has(combinator)) {
+                return "the schema is a " + combinator + " at its root, which cannot be bounded";
+            }
+        }
         if (name.length() > MAX_NAME || !TOOL_NAME.matcher(name).matches() || name.contains("__")) {
             return "the name is not a snake_case tool name of the contract";
         }

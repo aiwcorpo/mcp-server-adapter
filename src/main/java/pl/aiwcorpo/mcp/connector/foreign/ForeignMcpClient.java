@@ -113,12 +113,31 @@ public class ForeignMcpClient {
         return list("tools/list", "tools", headers);
     }
 
+    /** What follows a page of a list: more pages, or the end of the list, or a cap that cuts it. */
+    public enum Paging {
+        CONTINUE,
+        END,
+        CAPPED_PAGES,
+        CAPPED_ENTRIES
+    }
+
+    /** After a page: whether to ask for the next one. {@code nextCursor} is what the foreign server offers, null or empty when it offers none. */
+    public static Paging paging(int pages, int entries, String nextCursor) {
+        if (nextCursor == null || nextCursor.isEmpty()) {
+            return Paging.END;
+        }
+        if (pages >= MAX_LIST_PAGES) {
+            return Paging.CAPPED_PAGES;
+        }
+        return entries >= MAX_LIST_ENTRIES ? Paging.CAPPED_ENTRIES : Paging.CONTINUE;
+    }
+
     /** One list of the server, page by page up to {@link #MAX_LIST_PAGES} pages and {@link #MAX_LIST_ENTRIES} entries. */
     public List<ObjectNode> list(String method, String key, Map<String, String> headers) {
         try (Session session = open(headers, null)) {
             List<ObjectNode> entries = new ArrayList<>();
             String cursor = null;
-            for (int page = 0; page < MAX_LIST_PAGES; page++) {
+            for (int page = 1; ; page++) {
                 ObjectNode params = JSON.createObjectNode();
                 if (cursor != null) {
                     params.put("cursor", cursor);
@@ -129,19 +148,15 @@ public class ForeignMcpClient {
                     throw new ForeignCallException(Kind.UNAVAILABLE, Reason.MALFORMED);
                 }
                 for (JsonNode entry : list) {
-                    if (entry.isObject()) {
-                        if (entries.size() >= MAX_LIST_ENTRIES) {
-                            return entries;
-                        }
+                    if (entry.isObject() && entries.size() < MAX_LIST_ENTRIES) {
                         entries.add((ObjectNode) entry);
                     }
                 }
                 cursor = result.path("nextCursor").asString(null);
-                if (cursor == null || cursor.isEmpty()) {
+                if (paging(page, entries.size(), cursor) != Paging.CONTINUE) {
                     return entries;
                 }
             }
-            return entries;
         }
     }
 
@@ -244,12 +259,7 @@ public class ForeignMcpClient {
 
         /** A request of the foreign server to the client (sampling, elicitation, roots, anything else) is answered with -32601 and never carried out. */
         private void refuseServerRequest(JsonNode serverRequest) {
-            ObjectNode reply = JSON.createObjectNode();
-            reply.put("jsonrpc", "2.0");
-            reply.set("id", serverRequest.get("id"));
-            ObjectNode error = reply.putObject("error");
-            error.put("code", -32601);
-            error.put("message", "Method not found");
+            ObjectNode reply = methodNotFound(serverRequest.get("id"));
             try {
                 HttpRequest.Builder request = HttpRequest.newBuilder(endpoint).timeout(requestTimeout)
                         .header("Content-Type", "application/json")
@@ -329,6 +339,16 @@ public class ForeignMcpClient {
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new ForeignCallException(Kind.UNAVAILABLE, Reason.UNREACHABLE);
+        }
+    }
+
+    /** What a status of the foreign server means for the operation; empty when it is no refusal. A redirect is an error and never followed. */
+    static java.util.Optional<ForeignCallException> refusalFor(int status) {
+        try {
+            refuseByStatus(status);
+            return java.util.Optional.empty();
+        } catch (ForeignCallException ex) {
+            return java.util.Optional.of(ex);
         }
     }
 
@@ -440,7 +460,19 @@ public class ForeignMcpClient {
         }
     }
 
-    private static boolean isServerRequest(JsonNode node) {
+    /** The answer to a request of the foreign server that the connector does not take: JSON-RPC {@code -32601}. */
+    static ObjectNode methodNotFound(JsonNode id) {
+        ObjectNode reply = JSON.createObjectNode();
+        reply.put("jsonrpc", "2.0");
+        reply.set("id", id);
+        ObjectNode error = reply.putObject("error");
+        error.put("code", -32601);
+        error.put("message", "Method not found");
+        return reply;
+    }
+
+    /** A message with a method and an id wants an answer; one without an id is a notification and is ignored. */
+    static boolean isServerRequest(JsonNode node) {
         return node.isObject() && node.path("method").isString() && node.has("id") && !node.get("id").isNull();
     }
 
