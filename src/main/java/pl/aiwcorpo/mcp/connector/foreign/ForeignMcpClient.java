@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 import java.util.Map;
 import java.util.function.Consumer;
+import pl.aiwcorpo.mcp.connector.address.AddressRule;
 import pl.aiwcorpo.mcp.connector.address.ForeignUrl;
 import pl.aiwcorpo.mcp.connector.foreign.ForeignCallException.Kind;
 import pl.aiwcorpo.mcp.connector.foreign.ForeignCallException.Reason;
@@ -81,7 +82,7 @@ public class ForeignMcpClient {
 
     /** The address of the MCP endpoint as the configuration gives it; scheme, host and port never change after that. */
     public static URI endpoint(ForeignUrl url) {
-        String host = url.host();
+        String host = canonicalHost(url.host());
         String text = url.scheme() + "://" + host + ":" + url.port() + (url.path().isEmpty() ? "/" : url.path());
         try {
             URI uri = new URI(text);
@@ -92,6 +93,20 @@ public class ForeignMcpClient {
         } catch (java.net.URISyntaxException ex) {
             throw new IllegalArgumentException("not a usable address", ex);
         }
+    }
+
+    /** An IPv4 literal is written the way the address rule judged it, so the client connects to the address that was checked. */
+    private static String canonicalHost(String host) {
+        if (host.indexOf(':') < 0 && host.matches(".*[0-9]\\.?")) {
+            AddressRule.HostKind kind = new AddressRule(java.util.List.of()).classifyHost(host);
+            if (kind instanceof AddressRule.Literal literal) {
+                return literal.address();
+            }
+            if (kind instanceof AddressRule.Malformed) {
+                throw new IllegalArgumentException("not a usable address");
+            }
+        }
+        return host;
     }
 
     /**

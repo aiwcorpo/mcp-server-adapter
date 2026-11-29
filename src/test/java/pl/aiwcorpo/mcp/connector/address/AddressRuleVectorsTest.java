@@ -72,6 +72,21 @@ class AddressRuleVectorsTest {
     }
 
     @Test
+    void anIpv4SpellingTheJdkReadsDifferentlyIsMalformed() {
+        AddressRule rule = new AddressRule(List.of("10.0.0.0/8"));
+
+        assertThat(rule.classifyHost("0127.0.0.1")).isInstanceOf(AddressRule.Malformed.class);
+        assertThat(rule.classifyHost("0100.0100.0100.0200")).isInstanceOf(AddressRule.Malformed.class);
+        assertThat(rule.classifyHost("010.0.0.1")).isInstanceOf(AddressRule.Malformed.class);
+        assertThat(rule.classifyHost("0x01.2.3.4")).isInstanceOf(AddressRule.Malformed.class);
+        assertThat(rule.classifyHost("16909060")).isInstanceOf(AddressRule.Malformed.class);
+        assertThat(rule.classifyHost("1.2.3.4")).isInstanceOf(AddressRule.Literal.class);
+        AddressRule.HostKind loopback = rule.classifyHost("0177.0.0.1");
+        assertThat(loopback).isInstanceOf(AddressRule.Literal.class);
+        assertThat(((AddressRule.Literal) loopback).decision().allowed()).isFalse();
+    }
+
+    @Test
     void aNumericLastLabelThatIsNotAnAddressIsMalformedAndNeverResolved() {
         AddressRule rule = new AddressRule(List.of());
 

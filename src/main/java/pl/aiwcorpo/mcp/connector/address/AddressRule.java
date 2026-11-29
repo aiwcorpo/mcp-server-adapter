@@ -113,7 +113,12 @@ public final class AddressRule {
                 return new Malformed();
             }
             String text = dotted(quad);
-            return new Literal(text, decide(text));
+            Decision decision = decide(text);
+            if (decision.allowed() && !DOTTED_QUAD.matcher(bare).matches()) {
+                // The JDK reads 0127.0.0.1 as 127.0.0.1 and this rule as 87.0.0.1; an allowed address is only trusted in the one spelling both agree on.
+                return new Malformed();
+            }
+            return new Literal(text, decision);
         }
         return new Name(bare);
     }
