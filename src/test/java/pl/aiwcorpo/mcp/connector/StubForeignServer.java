@@ -2,6 +2,8 @@ package pl.aiwcorpo.mcp.connector;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import com.sun.net.httpserver.HttpsConfigurator;
+import com.sun.net.httpserver.HttpsServer;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetAddress;
@@ -62,6 +64,7 @@ public final class StubForeignServer implements AutoCloseable {
 
     private final HttpServer server;
     private final String host;
+    private final String scheme;
     private final List<Call> calls = new CopyOnWriteArrayList<>();
     private final List<String> authorizations = new CopyOnWriteArrayList<>();
     private final List<String> deletes = new CopyOnWriteArrayList<>();
@@ -82,6 +85,7 @@ public final class StubForeignServer implements AutoCloseable {
     private volatile String serverRequestMethod;
     private volatile long callDelayMillis;
     private volatile int pageSize;
+    private volatile String callRequiredHeader;
 
     /** How the stub treats an event stream: normally, or never sends the response, or sends it and keeps the stream open. */
     public enum Stream {
@@ -97,9 +101,22 @@ public final class StubForeignServer implements AutoCloseable {
 
     /** Binds the given address, for the tests that go through the address rule and so cannot use loopback. */
     public StubForeignServer(String bindAddress) {
+        this(bindAddress, null);
+    }
+
+    /** With a TLS context the stub speaks https; the certificate it shows is the one of the context. */
+    public StubForeignServer(String bindAddress, javax.net.ssl.SSLContext tls) {
         try {
             host = bindAddress;
-            server = HttpServer.create(new InetSocketAddress(InetAddress.getByName(bindAddress), 0), 0);
+            this.scheme = tls == null ? "http" : "https";
+            InetSocketAddress address = new InetSocketAddress(InetAddress.getByName(bindAddress), 0);
+            if (tls == null) {
+                server = HttpServer.create(address, 0);
+            } else {
+                HttpsServer secure = HttpsServer.create(address, 0);
+                secure.setHttpsConfigurator(new HttpsConfigurator(tls));
+                server = secure;
+            }
         } catch (IOException ex) {
             throw new IllegalStateException(ex);
         }
@@ -109,7 +126,7 @@ public final class StubForeignServer implements AutoCloseable {
     }
 
     public String url() {
-        return "http://" + host + ":" + server.getAddress().getPort();
+        return scheme + "://" + host + ":" + server.getAddress().getPort();
     }
 
     /** The address of the MCP endpoint, with its path. */
@@ -120,6 +137,12 @@ public final class StubForeignServer implements AutoCloseable {
     /** The header the stub insists on, for a template that is not {@code Authorization}. */
     public StubForeignServer requireHeader(String name) {
         this.requiredHeader = name;
+        return this;
+    }
+
+    /** Refuses a {@code tools/call} that lacks this header with a 401, while the lists stay open. */
+    public StubForeignServer requireHeaderForCalls(String name) {
+        this.callRequiredHeader = name;
         return this;
     }
 
@@ -216,6 +239,7 @@ public final class StubForeignServer implements AutoCloseable {
         deletes.clear();
         callDelayMillis = 0;
         pageSize = 0;
+        callRequiredHeader = null;
         serverRequestMethod = null;
         handler = call -> Reply.text("ok");
         redirectTo = null;
@@ -246,6 +270,10 @@ public final class StubForeignServer implements AutoCloseable {
             if (method.isEmpty()) {
                 replies.add(request);
                 exchange.sendResponseHeaders(202, -1);
+                return;
+            }
+            if (method.equals("tools/call") && callRequiredHeader != null && exchange.getRequestHeaders().getFirst(callRequiredHeader) == null) {
+                send(exchange, 401, "application/json", "{\"error\": \"Authentication required\"}");
                 return;
             }
             switch (method) {

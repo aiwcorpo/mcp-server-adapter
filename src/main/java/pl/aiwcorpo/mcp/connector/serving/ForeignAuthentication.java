@@ -1,0 +1,89 @@
+package pl.aiwcorpo.mcp.connector.serving;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import pl.aiwcorpo.mcp.connector.foreign.ForeignCallException;
+import pl.aiwcorpo.mcp.connector.foreign.ForeignCallException.Kind;
+import pl.aiwcorpo.mcp.connector.foreign.ForeignCallException.Reason;
+import pl.aiwcorpo.mcp.connector.headers.HeaderTemplate;
+import pl.aiwcorpo.mcp.connector.registry.ServerConfig;
+import pl.aiwcorpo.mcp.platform.security.BackendCredential;
+import pl.aiwcorpo.mcp.platform.security.CredentialRequiredException;
+
+/**
+ * The authentication modes the connector can put on a call to a foreign server. A mode is one {@link Mode}; the ones listed here are the ones
+ * that exist, and a configuration that names any other is refused when a call needs it ({@code internal_error}, reason
+ * {@code auth_mode_unsupported}), never sent without a header. A new mode is a class and a line in {@link #standard()}.
+ */
+final class ForeignAuthentication {
+
+    /** One way of authenticating: the header a call carries, from the credential the gateway sent with it. */
+    interface Mode {
+
+        String name();
+
+        /** @throws CredentialRequiredException when the user has no credential for the system */
+        Map<String, String> headers(ServerConfig.Auth auth, Optional<BackendCredential> credential, String system);
+    }
+
+    private final Map<String, Mode> modes;
+
+    ForeignAuthentication(List<Mode> modes) {
+        this.modes = modes.stream().collect(java.util.stream.Collectors.toUnmodifiableMap(Mode::name, mode -> mode));
+    }
+
+    static ForeignAuthentication standard() {
+        return new ForeignAuthentication(List.of(new NoHeader(), new CredentialTemplate("user-secret", BackendCredential.Type.USER_SECRET)));
+    }
+
+    Map<String, String> headers(ServerConfig config, Optional<BackendCredential> credential) {
+        Mode mode = modes.get(config.auth().mode());
+        if (mode == null) {
+            throw new ForeignCallException(Kind.INTERNAL, Reason.AUTH_MODE_UNSUPPORTED);
+        }
+        return mode.headers(config.auth(), credential, config.system());
+    }
+
+    /** No header and no credential: a credential that arrives anyway is not forwarded. */
+    private static final class NoHeader implements Mode {
+
+        @Override
+        public String name() {
+            return "none";
+        }
+
+        @Override
+        public Map<String, String> headers(ServerConfig.Auth auth, Optional<BackendCredential> credential, String system) {
+            return Map.of();
+        }
+    }
+
+    /** The credential of the call in the header of the template, for a mode whose credential arrives in {@code X-MCP-Credential}. */
+    private static final class CredentialTemplate implements Mode {
+
+        private final String name;
+        private final BackendCredential.Type type;
+
+        CredentialTemplate(String name, BackendCredential.Type type) {
+            this.name = name;
+            this.type = type;
+        }
+
+        @Override
+        public String name() {
+            return name;
+        }
+
+        @Override
+        public Map<String, String> headers(ServerConfig.Auth auth, Optional<BackendCredential> credential, String system) {
+            BackendCredential present = credential.orElseThrow(() -> new CredentialRequiredException(system));
+            if (present.type() != type) {
+                throw new ForeignCallException(Kind.INTERNAL, Reason.CREDENTIAL_TYPE_MISMATCH);
+            }
+            String value = HeaderTemplate.render(auth.template(), present.scheme().wireName(), present.value())
+                    .orElseThrow(() -> new ForeignCallException(Kind.INTERNAL, Reason.CREDENTIAL_VALUE_INVALID));
+            return Map.of(auth.headerName(), value);
+        }
+    }
+}
