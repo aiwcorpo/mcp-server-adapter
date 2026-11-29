@@ -287,6 +287,16 @@ class ForeignMcpClientTest {
     }
 
     @Test
+    void aFloodOfRequestsOfTheForeignServerIsAnsweredFourTimesAndTheCallStillReturns() {
+        stub.serverRequests("roots/list", 10).onCall(call -> Reply.text("done"));
+
+        JsonNode result = client().callTool("jira_get_issue", args(), token("Token a"));
+
+        assertThat(result.at("/content/0/text").asString()).isEqualTo("done");
+        assertThat(stub.clientReplies()).hasSize(4);
+    }
+
+    @Test
     void aListStopsAtTwentyPagesAndAtFiveHundredEntries() {
         stub.tools(Fixtures.numberedTools(1200)).pageSize(10);
         assertThat(client().list("tools/list", "tools", token("Token a"))).hasSize(200);

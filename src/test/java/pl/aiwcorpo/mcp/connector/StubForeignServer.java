@@ -84,6 +84,7 @@ public final class StubForeignServer implements AutoCloseable {
     private volatile String requiredHeader = "Authorization";
     private volatile boolean setCookie;
     private volatile String serverRequestMethod;
+    private volatile int serverRequestCount = 1;
     private volatile long callDelayMillis;
     private volatile int pageSize;
     private volatile String callRequiredHeader;
@@ -156,6 +157,13 @@ public final class StubForeignServer implements AutoCloseable {
     /** Sends a request of the server to the client (this method) before the answer of every {@code tools/call}. */
     public StubForeignServer serverRequest(String method) {
         this.serverRequestMethod = method;
+        return this;
+    }
+
+    /** Sends this many requests of the server (ids 900 and up) in one answer instead of one. */
+    public StubForeignServer serverRequests(String method, int count) {
+        this.serverRequestMethod = method;
+        this.serverRequestCount = count;
         return this;
     }
 
@@ -248,6 +256,7 @@ public final class StubForeignServer implements AutoCloseable {
         pageSize = 0;
         callRequiredHeader = null;
         serverRequestMethod = null;
+        serverRequestCount = 1;
         handler = call -> Reply.text("ok");
         redirectTo = null;
         stream = Stream.NORMAL;
@@ -393,11 +402,16 @@ public final class StubForeignServer implements AutoCloseable {
             envelope.set("result", body);
         }
         if (eventStream) {
-            String notification = serverRequestMethod != null && request.path("method").asString("").equals("tools/call")
-                    ? "{\"jsonrpc\":\"2.0\",\"id\":900,\"method\":\"" + serverRequestMethod + "\",\"params\":{}}"
-                    : "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{\"level\":\"info\"}}";
-            send(exchange, 200, "text/event-stream",
-                    "event: message\ndata: " + notification + "\n\nevent: message\ndata: " + envelope + "\n\n");
+            StringBuilder events = new StringBuilder();
+            if (serverRequestMethod != null && request.path("method").asString("").equals("tools/call")) {
+                for (int i = 0; i < serverRequestCount; i++) {
+                    events.append("event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":").append(900 + i).append(",\"method\":\"")
+                            .append(serverRequestMethod).append("\",\"params\":{}}\n\n");
+                }
+            } else {
+                events.append("event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{\"level\":\"info\"}}\n\n");
+            }
+            send(exchange, 200, "text/event-stream", events + "event: message\ndata: " + envelope + "\n\n");
         } else {
             send(exchange, 200, "application/json", envelope.toString());
         }

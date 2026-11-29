@@ -261,6 +261,8 @@ public class ForeignMcpClient {
         }
     }
 
+    private static final int MAX_REFUSALS_PER_SESSION = 4;
+
     private final class Session implements AutoCloseable {
 
         private final Map<String, String> headers;
@@ -270,6 +272,7 @@ public class ForeignMcpClient {
         private final long deadline = System.nanoTime() + requestTimeout.toNanos();
         private String sessionId;
         private String protocolVersion;
+        private int refusals;
 
         Session(Map<String, String> headers) {
             this.headers = headers;
@@ -338,6 +341,11 @@ public class ForeignMcpClient {
 
         /** A request of the foreign server to the client (sampling, elicitation, roots, anything else) is answered with -32601 and never carried out. */
         private void refuseServerRequest(JsonNode serverRequest) {
+            // One answer can carry any number of requests; each refusal is a POST, so the rest are ignored past the cap.
+            if (refusals >= MAX_REFUSALS_PER_SESSION) {
+                return;
+            }
+            refusals++;
             ObjectNode reply = methodNotFound(serverRequest.get("id"));
             try {
                 HttpRequest.Builder request = HttpRequest.newBuilder(target).timeout(remaining())
