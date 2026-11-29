@@ -96,4 +96,4 @@ The connector replaces one adapter container per foreign server, and a server is
 4. Check that the tools are approved.
 5. Stop the old adapter container and remove its `state` volume.
 
-Environment variables of the old container (`MCP_SERVER_ID`, `MCP_FOREIGN_*`, `MCP_ADAPTER_*`, `MCP_ACCEPTED_CREDENTIAL_TYPES`, `MCP_MANIFEST_OUTPUT_FILE`, `MCP_REDIS_*`, `MCP_PAGING_CURSOR_KEY`) are not read by the connector.
+Environment variables of the old container (`MCP_SERVER_ID`, `MCP_FOREIGN_*`, `MCP_ADAPTER_*`, `MCP_ACCEPTED_CREDENTIAL_TYPES`, `MCP_MANIFEST_OUTPUT_FILE`) are not read by the connector. `MCP_REDIS_*` and `MCP_PAGING_CURSOR_KEY` are read by the platform starter and keep their meaning.

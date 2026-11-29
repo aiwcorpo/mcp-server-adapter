@@ -82,24 +82,24 @@ final class ToolCalls {
         long argsLength = arguments.toString().getBytes(StandardCharsets.UTF_8).length;
         Catalog catalog = runtime.catalog();
         Catalog.Entry entry = catalog == null ? null : catalog.tools().get(toolName);
+        RiskLevel risk = entry == null ? null : RiskLevel.valueOf(entry.tool().riskHint());
+        PolicyDataGate.ClientDecision gate = policyData.decide(config.serverId(), true,
+                caller.policyRevision() > 0 ? OptionalLong.of(caller.policyRevision()) : OptionalLong.empty(), "tools/call",
+                caller.client(), Optional.ofNullable(caller.principalType()));
+        if (!gate.allowed()) {
+            audit.policyDenied(caller, ForeignFailures.safe(toolName), risk, null, null, null, "policy_forbid", caller.policyRevision(),
+                    ToolErrorCode.ACCESS_DENIED.code());
+            return error(new SafeError(ToolErrorCode.ACCESS_DENIED.code(), DENIED_TEXT));
+        }
         if (catalog != null && entry == null) {
             throw new ProtocolError(-32602, "Unknown tool");
         }
-        RiskLevel risk = entry == null ? null : RiskLevel.valueOf(entry.tool().riskHint());
         String credentialType = CredentialContext.typeHeader().orElse(null);
         SafeError failure = null;
         ObjectNode result = null;
         try {
             if (entry == null) {
                 throw new ForeignCallException(Kind.UNAVAILABLE, Reason.UNREACHABLE);
-            }
-            PolicyDataGate.ClientDecision gate = policyData.decide(config.serverId(), true,
-                    caller.policyRevision() > 0 ? OptionalLong.of(caller.policyRevision()) : OptionalLong.empty(), "tools/call",
-                    caller.client(), Optional.ofNullable(caller.principalType()));
-            if (!gate.allowed()) {
-                audit.policyDenied(caller, toolName, risk, null, null, null, "policy_forbid", caller.policyRevision(),
-                        ToolErrorCode.ACCESS_DENIED.code());
-                return error(new SafeError(ToolErrorCode.ACCESS_DENIED.code(), DENIED_TEXT));
             }
             if (!config.connectionUsable()) {
                 throw new ForeignCallException(Kind.UNAVAILABLE, Reason.CONNECTION_NOT_APPROVED);

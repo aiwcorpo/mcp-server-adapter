@@ -30,6 +30,11 @@ public final class AddressRule {
         this.refused = List.copyOf(ranges);
     }
 
+    /** Fails with {@link IllegalArgumentException} when an entry of the list is neither an address nor a CIDR block. */
+    public static void requireRanges(List<String> refused) {
+        new AddressRule(refused);
+    }
+
     /** Validates one entry of a refused list without keeping it. */
     public static boolean isRange(String entry) {
         try {

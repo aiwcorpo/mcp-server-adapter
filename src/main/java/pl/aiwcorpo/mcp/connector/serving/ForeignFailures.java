@@ -31,9 +31,9 @@ final class ForeignFailures {
                 || failure.kind() == ForeignCallException.Kind.INTERNAL;
         String line = "event=foreign_call_failed serverId={} tool={} reason={} status={} requestId={}";
         if (outage) {
-            LOG.warn(line, serverId, tool, reason, failure.httpStatus(), safe(requestId));
+            LOG.warn(line, serverId, safe(tool), reason, failure.httpStatus(), safe(requestId));
         } else {
-            LOG.info(line, serverId, tool, reason, failure.httpStatus(), safe(requestId));
+            LOG.info(line, serverId, safe(tool), reason, failure.httpStatus(), safe(requestId));
         }
         if (meters != null) {
             counters.computeIfAbsent(reason, label -> Counter.builder("mcp_connector_foreign_failures_total")
@@ -41,7 +41,7 @@ final class ForeignFailures {
         }
     }
 
-    private static String safe(String requestId) {
-        return requestId == null ? "-" : requestId.replaceAll("[^A-Za-z0-9._-]", "?");
+    static String safe(String value) {
+        return value == null ? "-" : value.replaceAll("[^A-Za-z0-9._-]", "?");
     }
 }

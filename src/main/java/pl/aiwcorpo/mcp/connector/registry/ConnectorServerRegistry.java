@@ -85,7 +85,7 @@ public final class ConnectorServerRegistry implements ConnectorRegistry {
         this.budget = budget;
         this.runtimes = runtimes;
         this.catalogs = catalogs;
-        new AddressRule(this.ownRefused);
+        AddressRule.requireRanges(this.ownRefused);
     }
 
     /** A registry that builds no catalogs, for the tests of the push itself. */

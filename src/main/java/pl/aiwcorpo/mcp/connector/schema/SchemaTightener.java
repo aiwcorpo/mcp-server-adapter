@@ -19,7 +19,7 @@ import tools.jackson.databind.node.ObjectNode;
  * Turns the {@code inputSchema} a foreign server publishes into one the platform accepts: closed and bounded at every level,
  * without combinators and references (rule {@code input-schema-bounded} of the manifest).
  *
- * <p>The foreign server is the author of the schema and does not write it for this contract, so the adapter builds the schema it
+ * <p>The foreign server is the author of the schema and does not write it for this contract, so the connector builds the schema it
  * publishes and validates arguments against it before forwarding. Only keywords that carry a restriction the platform can read
  * are kept (a whitelist: a keyword nobody reviewed is not passed on). Where the foreign schema states no limit, the configured
  * one is added; where it cannot be expressed (an open map, a union of types, a recursive reference) the tool is refused, never

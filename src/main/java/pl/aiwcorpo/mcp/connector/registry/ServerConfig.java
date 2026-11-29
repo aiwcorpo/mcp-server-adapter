@@ -100,9 +100,12 @@ public record ServerConfig(String configId, long revision, String serverId, Stri
                 schemaLimits(body.path("schemaLimits"), limits.path("maxResultChars").asInt(DEFAULT_MAX_RESULT_CHARS)));
     }
 
-    /** Whether a catalog built for the other configuration is still the catalog of this one: everything that goes into the entries and their hashes is equal. */
+    /**
+     * Whether the catalog built for this configuration is still the catalog of the offered one: everything that goes into the entries and their
+     * hashes is equal, and the approval only appears or stays (a changed approval is a change of trust, so its catalog is built again from nothing).
+     */
     public boolean sameCatalogInputs(ServerConfig other) {
-        return url.equals(other.url) && tools.equals(other.tools) && schemaLimits.equals(other.schemaLimits) && auth.equals(other.auth)
+        return (approved == null || approved.equals(other.approved)) && url.equals(other.url) && tools.equals(other.tools) && schemaLimits.equals(other.schemaLimits) && auth.equals(other.auth)
                 && system.equals(other.system);
     }
 
