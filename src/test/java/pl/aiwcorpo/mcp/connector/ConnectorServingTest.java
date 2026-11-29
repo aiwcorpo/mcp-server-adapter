@@ -308,6 +308,24 @@ class ConnectorServingTest {
     }
 
     @Test
+    void aCallOverPlainHttpWithAnApprovalForTlsNeverSendsTheCredential() throws Exception {
+        ObjectNode body = config(WIKI, "wiki", wiki);
+        ConfigBodies.approved(body, "ca", null);
+        push(body);
+        pushPolicyData(WIKI, List.of(CLIENT));
+        waitForManifest(WIKI);
+
+        Map<String, String> headers = new HashMap<>(user(WIKI).tool("get_issue").mint().headers());
+        headers.putAll(credential("alice-pat"));
+        headers.put("Accept", "application/json, text/event-stream");
+        String request = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"get_issue\",\"arguments\":{\"issue_key\":\"ABC-1\"}}}";
+        send("POST", "/s/" + WIKI + "/mcp", headers, request.getBytes(StandardCharsets.UTF_8));
+
+        assertThat(wiki.calls()).isEmpty();
+        assertThat(wiki.authorizations()).doesNotContain("Token alice-pat");
+    }
+
+    @Test
     void aToolThatIsNotInTheCatalogIsAnInvalidParamsError() throws Exception {
         connect(WIKI, "wiki", wiki);
 
