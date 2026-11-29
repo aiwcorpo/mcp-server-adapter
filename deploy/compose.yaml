@@ -1,21 +1,22 @@
-# mcp-connector on one Docker host, next to the foreign MCP server it fronts. Configuration: mcp-connector.env, and certs/ only when you
-# bring your own certificate.
+# mcp-connector on one Docker host. Configuration: mcp-connector.env, and certs/ only when you bring your own certificate.
 #
-# The gateway is elsewhere; this file runs the adapter only: its one-time jti is kept in memory (Redis only for several instances, see
-# mcp-connector.env) and the state volume keeps its self-signed certificate between starts. See README.md.
+# The gateway is elsewhere; this file runs the connector only. One connector serves every foreign MCP server of the platform: you add a
+# server in the portal, not here. The connector keeps the configuration of the servers in memory and the gateway pushes it again after a
+# restart, so the state volume holds only its self-signed certificate.
 #
-# One adapter serves one foreign server and one system: copy this directory once per server and change MCP_SERVER_ID in the env file.
-# The foreign server is not started here. Reach it by MCP_FOREIGN_URL over a network that only the adapter and that server share
-# (the adapter hands it the credential of the calling user); add that network under the service and under "networks:" as in
-# docker-compose.demo.yml. Closed network: MCP_REGISTRY in a .env file next to this one points the image to your registry.
+# Exactly one replica: configuration, policy data, sessions and one-time token ids live in the memory of the process. Do not scale it.
+#
+# The foreign servers are not started here. The connector reaches them over the networks you attach to the service (add them under the
+# service and under "networks:"); give it no network that carries platform services. Closed network: MCP_REGISTRY in a .env file next to
+# this one points the image to your registry.
 
-# Every deploy directory is called "deploy": without a name of its own, two servers on one host would share one Compose
-# project and its state volume (certificate and cursor key).
+# Every deploy directory is called "deploy": a name of its own keeps two stacks on one host from sharing a Compose project and its
+# state volume.
 name: mcp-connector
 
 services:
   mcp-connector:
-    image: ${MCP_REGISTRY:-ghcr.io/aiwcorpo}/mcp-connector:${MCP_CONNECTOR_VERSION:-2.0.0}
+    image: ${MCP_REGISTRY:-ghcr.io/aiwcorpo}/mcp-connector:${MCP_CONNECTOR_VERSION:-3.0.0}
     pull_policy: ${PULL_POLICY:-missing}
     restart: unless-stopped
     read_only: true
@@ -24,13 +25,13 @@ services:
     env_file: mcp-connector.env
     # The native Cedar library of the starter is unpacked to /tmp and loaded from there.
     tmpfs: ["/tmp:exec"]
-    mem_limit: ${MCP_CONNECTOR_MEM_LIMIT:-768m}
+    mem_limit: ${MCP_CONNECTOR_MEM_LIMIT:-1g}
     volumes:
       # The generated certificate must be the same at every start, or the operator has to approve the connection again.
       - state:/var/lib/mcp/state
       # Only for your own certificate (MCP_TLS_CERT, MCP_TLS_KEY or MCP_TLS_KEYSTORE in mcp-connector.env); the directory may stay empty.
       - ./certs:/certs:ro
-    # The gateway connects here, to the address the operator enters in the portal.
+    # The gateway connects here: MCP_CONNECTOR_URL of the gateway is https://<this host>:8443.
     ports:
       - 8443:8443
     healthcheck:

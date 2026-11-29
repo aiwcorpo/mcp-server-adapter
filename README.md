@@ -2,97 +2,55 @@
 
 Part of [MCP Platform](https://github.com/aiwcorpo/mcp-platform), a self-hosted MCP gateway for companies. Documentation: [mcp.aiwcorpo.pl](https://mcp.aiwcorpo.pl/).
 
-A sidecar that puts a third-party MCP server, one whose code you do not control, behind the aiwcorpo MCP gateway. For platform operators who want to connect a ready-made open source or vendor server.
+One process that puts third-party MCP servers, ones whose code you do not control, behind the aiwcorpo MCP gateway. For platform operators who want to connect ready-made open source or vendor servers.
 
-The adapter reads the tool list of the third-party server, serves it to the gateway as a manifest and forwards each call with the credential of the user who made it. One adapter serves one server and one system.
+The connector holds no server settings of its own. An administrator adds a foreign server in the portal (address, how the credential becomes a header, which tools to publish, limits); the gateway pushes that configuration to the connector, which reads the tool list of the foreign server, serves it to the gateway as a manifest and forwards each call with the credential of the user who made it. One connector serves any number of foreign servers, each under its own path `/s/<serverId>/`.
 
 ## Quick start
 
 ```bash
 cd deploy
-# fill in MCP_SERVER_ID, MCP_GATEWAY_JWKS_URI, MCP_CONNECT_URL and MCP_FOREIGN_URL in mcp-connector.env
+# fill in MCP_GATEWAY_JWKS_URI in mcp-connector.env
 docker compose up -d
 docker compose logs mcp-connector | grep event=tls_certificate
 ```
 
-Then the platform operator adds `https://<this host>:8443/mcp` in the portal. Full steps: [deploy/README.md](deploy/README.md).
+Then the platform operator sets `MCP_CONNECTOR_URL` of the gateway to `https://<this host>:8443`, adds the foreign server in the portal and approves the connection. Full steps: [deploy/README.md](deploy/README.md).
 
 ## What to expect
 
-- Only tools classified `READ_ONLY` work. A tool that changes data stays hidden, because tools of a third-party server name no resource a write could be scoped to.
-- The server gets the credential of the calling user, never a shared one. Keep it on a network that only the adapter shares with it.
-- Tools whose input schema cannot be bounded (open maps, unions of two types, recursion, lists without `items`, depth above 8) are skipped. The log line `event=foreign_tool_skipped` gives the reason.
-- Every error of the server reaches the model as `not_found_or_denied`, except `credential_required` (HTTP 401) and `upstream_unavailable`. Check how the server reports errors first: an error returned as ordinary text reaches the model unchanged.
-- A change in the tool list needs a restart of the adapter. The gateway pulls the new manifest within a minute and the changed tools wait for classification again.
+- One replica. Configuration, policy data, sessions and one-time token ids are in the memory of the process. After a restart every server answers `409 config_missing` until the gateway pushes its configuration again, which it does at once.
+- The connector keeps no state that the gateway cannot push again: a configuration not renewed for 15 minutes is dropped, and a removed one leaves a tombstone for 15 minutes so that a late push does not bring it back.
+- Nothing is written to disk except the self-signed certificate of the server port.
+- The server gets the credential of the calling user, never a shared one. Keep it on a network that only the connector shares with it.
+- Every connection to a foreign server passes the address rule: the refused networks pushed by the gateway plus `MCP_CONNECTOR_REFUSED_ADDRESSES`.
 
 ## Configuration
 
-Required, in `deploy/mcp-connector.env`:
+The environment holds only what concerns the process, in `deploy/mcp-connector.env`:
 
 | Variable | Description |
 | --- | --- |
-| `MCP_SERVER_ID` | `mcp-<system>`, where `<system>` is the system id in the broker (2 to 31 lowercase letters and digits, starting with a letter) |
-| `MCP_GATEWAY_JWKS_URI` | key set of the gateway: `https://<platform>/.well-known/mcp-jwks.json` |
-| `MCP_CONNECT_URL` | portal page where a user connects an account: `https://<platform>/connections?system={system}` |
-| `MCP_FOREIGN_URL` | address of the third-party server, `https` |
+| `MCP_GATEWAY_JWKS_URI` | key set of the gateway: `https://<platform>/.well-known/mcp-jwks.json` (required) |
+| `MCP_CONNECTOR_REFUSED_ADDRESSES` | CIDR list the connector never connects to, for the addresses of platform services |
+| `MCP_CONNECTOR_TRUSTED_CAS` | PEM files of certificate authorities added to the JVM store for the `ca` TLS mode; the gateway needs the same set |
+| `MCP_CONNECTOR_MAX_IN_FLIGHT`, `MCP_CONNECTOR_MAX_IN_FLIGHT_BYTES` | operations in flight and the bytes they may reserve, shared by all servers (64 and 268435456) |
 
-Often needed:
+Own certificate and the plain-http option are described in the same file.
 
-| Variable | Description |
+## Behaviour for the gateway
+
+| Request under `/s/<serverId>/` | Answer |
 | --- | --- |
-| `MCP_FOREIGN_PATH` | MCP path of the server, default `/mcp` |
-| `MCP_FOREIGN_AUTHORIZATION_FORMAT` | how the credential becomes a header, default `Token {credential}`; `{credential}` must appear exactly once |
-| `MCP_FOREIGN_DISCOVERY_AUTHORIZATION` | header for the startup `tools/list`, for servers that refuse a request without one |
-| `MCP_CONNECTOR_TOOLS_INCLUDE` | tools to publish, comma-separated; empty means all that can be bounded |
-| `MCP_CONNECTOR_STRIP_PREFIX` | prefix to remove from tool names |
+| segment is not a server id, or any path at the origin | `404`, no body |
+| `GET .../.well-known/mcp-manifest` without a configuration | `409 {"error":"config_missing","serverId":...}` |
+| the same, configuration held, catalog not built yet | `503 {"error":"catalog_pending"}` |
+| `POST .../.well-known/mcp-connector-config` | `200` with the acknowledgement, or `400 {"error":"config_rejected","reason":...}` |
+| `DELETE .../.well-known/mcp-connector-config` | `204`, also when nothing was held |
+| any other authenticated path, no configuration | `409 config_missing`, after the token check |
+| `.../mcp` before the connection is approved | `503 {"error":"connection_not_approved"}` |
 
-Own certificate, Redis for several instances and limits are described in the same file and in `src/main/resources/application.yml`.
-
-## Run a third-party MCP server behind the adapter
-
-The example puts [sooperset/mcp-atlassian](https://github.com/sooperset/mcp-atlassian) 0.23.1 (MIT) in front of Jira with four read tools. It runs on a test stack: the third-party server speaks plain `http`, which the adapter accepts only with the `devstack` profile. The Compose fragment with all settings is `deploy/docker-compose.demo.yml`.
-
-1. Pull the image, pinned by digest:
-
-    ```bash
-    docker pull ghcr.io/sooperset/mcp-atlassian@sha256:5b7c9b64d4eb3210cab74be8bf3e6aeea9ed14f3042dc59ba5c5287bd4dbe466
-    ```
-
-2. Merge `deploy/docker-compose.demo.yml` into your test stack. Set `CONNECTOR_IMAGE` (`mcp-connector:<tag>`) and `MCP_GATEWAY_JWKS_URI`. If the stack already runs a native `mcp-jira`, stop it: the adapter takes its server id.
-
-3. Keep these settings of the third-party server (they are in the fragment):
-
-    ```yaml
-    ENABLED_TOOLS: jira_get_issue,jira_search,jira_get_all_projects,jira_get_transitions
-    JIRA_PERSONAL_TOKEN: placeholder-never-used
-    ALLOW_GLOBAL_CRED_FALLBACK: "false"
-    ```
-
-    `ENABLED_TOOLS` lists read tools only. The token is a filler: without it the server does not list the Jira tools. With the fallback off, a call without a credential ends with 401.
-
-4. Keep these settings of the adapter:
-
-    ```yaml
-    MCP_FOREIGN_URL: http://mcp-atlassian:8000
-    MCP_FOREIGN_ALLOW_PLAIN_HTTP: "true"
-    MCP_FOREIGN_AUTHORIZATION_FORMAT: "Token {credential}"
-    MCP_FOREIGN_DISCOVERY_AUTHORIZATION: "Token discovery-only"
-    MCP_CONNECTOR_STRIP_PREFIX: jira_
-    ```
-
-    The discovery header is needed because the server refuses `initialize` without `Authorization`. The adapter sends `Token <PAT>` and the server passes it to Jira as `Bearer <PAT>`.
-
-5. Start the stack:
-
-    ```bash
-    docker compose up -d
-    ```
-
-    The adapter waits up to 90 seconds for the third-party server to answer `tools/list`.
-
-6. In the portal, add the server `http://mcp-jira.internal:8443/mcp` with "allow plain http" (the network alias from the fragment), approve the connection and approve the tools. They are `get_issue`, `search`, `get_all_projects` and `get_transitions`, all read-only.
-
-The third-party container is the least trusted one in the stack. The fragment runs it read-only, without capabilities and with memory limits, on two internal networks (one shared with the adapter, one with Jira), so it cannot see other servers.
+The acknowledgement carries the revision, whether the push was accepted, the `configId`, the `trustDigest` of the trusted authorities, the state of the leg to the foreign server (`ok`, `address_refused`, `unreachable`, `tls_handshake_failed`, `certificate_changed`) with the certificate it showed, and the state of the catalog. Rejection reasons: `revision_mismatch`, `server_id_mismatch`, `system_mismatch`, `limits_over_budget`, `schema_invalid`.
 
 ## Build
 
@@ -105,7 +63,7 @@ The jar is `target/mcp-connector.jar`; `docker build -t mcp-connector:dev .` bui
 
 ## More
 
-- [deploy/README.md](deploy/README.md): installation, adding the server to the platform, upgrade from 1.x
+- [deploy/README.md](deploy/README.md): installation, adding a server to the platform, upgrade from mcp-server-adapter 2.x
 - [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md)
 
 Apache License 2.0.

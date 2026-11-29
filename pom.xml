@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Sidecar of a foreign MCP server (ws-13). Built on mcp-platform-starter: it takes traffic only from the gateway
-  (internal JWT), serves the manifest of the foreign server for the gateway to pull and forwards tools/call with the
+  Connector of foreign MCP servers. Built on mcp-platform-starter in multi-server mode: it takes traffic only from the gateway
+  (internal JWT), holds the configuration of each foreign server the gateway pushes, serves its manifest and forwards calls with the
   credential of the calling user. One deployable artifact: target/mcp-connector.jar.
 -->
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -43,8 +43,6 @@
         <maven.compiler.release>25</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <mcp-platform.version>5.2.0-p3k-SNAPSHOT</mcp-platform.version>
-        <!-- The test against the real mcp-atlassian image needs a container and a fake Jira on the host: profile real-image, see README. -->
-        <real.image.exclude>**/RealImage*</real.image.exclude>
     </properties>
 
     <dependencyManagement>
@@ -79,15 +77,6 @@
         </dependency>
     </dependencies>
 
-    <profiles>
-        <profile>
-            <id>real-image</id>
-            <properties>
-                <real.image.exclude>**/NoSuchTest</real.image.exclude>
-            </properties>
-        </profile>
-    </profiles>
-
     <build>
         <finalName>mcp-connector</finalName>
         <plugins>
@@ -114,14 +103,6 @@
                         </configuration>
                     </execution>
                 </executions>
-            </plugin>
-            <plugin>
-                <artifactId>maven-surefire-plugin</artifactId>
-                <configuration>
-                    <excludes>
-                        <exclude>${real.image.exclude}</exclude>
-                    </excludes>
-                </configuration>
             </plugin>
             <plugin>
                 <groupId>org.springframework.boot</groupId>

@@ -4,17 +4,13 @@ import java.net.URI;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
-import org.springframework.boot.context.properties.ConfigurationProperties;
-import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.util.unit.DataSize;
 
 /**
- * Settings of the adapter that the starter does not know: where the foreign server is, how its schemas are bounded, where
- * which tools it exposes. Everything about the caller and the credential transport stays under
- * {@code aiwcorpo.mcp.platform} (starter).
+ * What the connector needs to know about one foreign server: where it is, how its schemas are bounded and which tools are
+ * exposed. A plain value type: the settings of a server arrive in the configuration the gateway pushes, never from the environment.
  */
-@ConfigurationProperties("aiwcorpo.mcp.connector")
-public record ConnectorProperties(@DefaultValue Foreign foreign, @DefaultValue Limits limits, @DefaultValue Tools tools) {
+public record ConnectorProperties(Foreign foreign, Limits limits, Tools tools) {
 
     /**
      * @param url                    base URL of the foreign server, without the MCP path
@@ -26,12 +22,12 @@ public record ConnectorProperties(@DefaultValue Foreign foreign, @DefaultValue L
      * @param allowPlainHttp         http instead of https outside the {@code dev} profile, for a sidecar and its server on one private network
      * @param sslBundle              Spring SSL bundle with the CA that signed the foreign server (https only)
      */
-    public record Foreign(URI url, @DefaultValue("/mcp") String mcpPath,
-                          @DefaultValue("Token {credential}") String authorizationFormat,
-                          @DefaultValue("") String discoveryAuthorization,
-                          @DefaultValue("2s") Duration connectTimeout, @DefaultValue("30s") Duration requestTimeout,
-                          @DefaultValue("90s") Duration startupWait, @DefaultValue("2MB") DataSize maxResponseSize,
-                          @DefaultValue("false") boolean allowPlainHttp, String sslBundle) {
+    public record Foreign(URI url, String mcpPath,
+                          String authorizationFormat,
+                          String discoveryAuthorization,
+                          Duration connectTimeout, Duration requestTimeout,
+                          Duration startupWait, DataSize maxResponseSize,
+                          boolean allowPlainHttp, String sslBundle) {
     }
 
     /**
@@ -45,12 +41,12 @@ public record ConnectorProperties(@DefaultValue Foreign foreign, @DefaultValue L
      * @param schemaMaxNodes            most nodes of one written-out schema, against a schema that grows exponentially through shared references
      * @param resultMaxChars            the text of a result is cut to this length
      */
-    public record Limits(@DefaultValue("4096") int stringMaxLength,
-                         @DefaultValue Map<String, Integer> stringMaxLengthByProperty,
-                         @DefaultValue("100") int arrayMaxItems, @DefaultValue("-2147483648") long numberMinimum,
-                         @DefaultValue("2147483647") long numberMaximum, @DefaultValue("2000") int descriptionMaxLength,
-                         @DefaultValue("1000") int propertyDescriptionMaxLength, @DefaultValue("256") int enumValueMaxLength,
-                         @DefaultValue("2000") int schemaMaxNodes, @DefaultValue("100000") int resultMaxChars) {
+    public record Limits(int stringMaxLength,
+                         Map<String, Integer> stringMaxLengthByProperty,
+                         int arrayMaxItems, long numberMinimum,
+                         long numberMaximum, int descriptionMaxLength,
+                         int propertyDescriptionMaxLength, int enumValueMaxLength,
+                         int schemaMaxNodes, int resultMaxChars) {
     }
 
     /**
@@ -58,6 +54,6 @@ public record ConnectorProperties(@DefaultValue Foreign foreign, @DefaultValue L
      *                    A second line of defence behind the foreign server's own switch, not instead of it
      * @param stripPrefix a prefix removed from the foreign names ({@code jira_}), so the tools keep the names a server of that system has
      */
-    public record Tools(@DefaultValue List<String> include, @DefaultValue("") String stripPrefix) {
+    public record Tools(List<String> include, String stripPrefix) {
     }
 }
