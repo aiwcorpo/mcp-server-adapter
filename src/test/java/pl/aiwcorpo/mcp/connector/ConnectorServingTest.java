@@ -23,17 +23,22 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import pl.aiwcorpo.mcp.connector.StubForeignServer.Reply;
+import pl.aiwcorpo.mcp.connector.catalog.CatalogBuilder;
 import pl.aiwcorpo.mcp.connector.registry.ConfigBodies;
+import pl.aiwcorpo.mcp.connector.registry.ConnectorServerRegistry;
 import pl.aiwcorpo.mcp.connector.tls.ForeignStub;
 import pl.aiwcorpo.mcp.connector.tls.TestCertificates;
 import pl.aiwcorpo.mcp.manifest.DefinitionHash;
 import pl.aiwcorpo.mcp.manifest.ManifestRules;
+import pl.aiwcorpo.mcp.platform.connector.ConnectorAdmission;
+import pl.aiwcorpo.mcp.platform.manifest.ManifestGenerator;
 import pl.aiwcorpo.mcp.platform.test.TestGateway;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -84,6 +89,12 @@ class ConnectorServingTest {
 
     @LocalServerPort
     int port;
+
+    @Autowired
+    ConnectorServerRegistry registry;
+
+    @Autowired
+    ConnectorAdmission admission;
 
     private final HttpClient http = HttpClient.newHttpClient();
     private final List<StubForeignServer> stubs = new ArrayList<>();
@@ -239,6 +250,26 @@ class ConnectorServingTest {
         JsonNode initialize = rpc(WIKI, "initialize", "{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{}}", user(WIKI), Map.of());
         assertThat(initialize.at("/result/serverInfo/name").asString()).isEqualTo("mcp-connector");
         assertThat(initialize.at("/result/serverInfo/version").asString()).isNotEqualTo("2.3.28").isNotEmpty();
+    }
+
+    @Test
+    void theLastKnownVersionStaysWhenTheServerRefusesTheListBeforeItSaysWhichVersionItIs() throws Exception {
+        wiki.serverInfoVersion("2.3.28");
+        ObjectNode body = config(WIKI, "wiki", wiki);
+        ConfigBodies.withDiscovery(body);
+        ((ObjectNode) body.at("/foreign/tls")).putNull("approved");
+        assertThat(push(body).get("discovery").asString()).isEqualTo("withheld_until_approval");
+        pushPolicyData(WIKI, List.of(CLIENT));
+        assertThat(waitForManifest(WIKI).get("version").asString()).isEqualTo("2.3.28");
+
+        wiki.requireAuthorization(true).requireHeader("X-Discovery-Key").serverInfoVersion("9.9.9");
+        var runtime = registry.runtime(WIKI).orElseThrow();
+        boolean built = new CatalogBuilder(admission, java.time.InstantSource.system(), ManifestGenerator.CONTRACTS_VERSION).build(runtime);
+
+        assertThat(built).isTrue();
+        assertThat(runtime.catalog().tools()).isEmpty();
+        assertThat(runtime.catalog().version()).isEqualTo("2.3.28");
+        assertThat(JSON.readTree(manifest(WIKI).body()).get("version").asString()).isEqualTo("2.3.28");
     }
 
     @Test
