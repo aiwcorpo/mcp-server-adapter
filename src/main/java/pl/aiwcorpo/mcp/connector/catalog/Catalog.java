@@ -12,8 +12,9 @@ import tools.jackson.databind.node.ObjectNode;
  *
  * @param skipped   entries a rule left out, as {@code ConnectorConfigAck.catalog.skipped} reports them
  * @param discovery {@code none}, {@code sent} or {@code withheld_until_approval}
+ * @param version   the {@code version} of the manifest: the version the foreign server reported, or what {@link ForeignVersion} makes of it
  */
-public record Catalog(Instant builtAt, Map<String, Entry> tools, int skipped, String manifest, String discovery) {
+public record Catalog(Instant builtAt, Map<String, Entry> tools, int skipped, String manifest, String discovery, String version) {
 
     /** One published tool: the foreign definition as bounded, its hash in the manifest and the compiled schema the arguments are checked against. */
     public record Entry(ForeignTool tool, ObjectNode definition, String definitionHash, Schema arguments) {

@@ -4,6 +4,8 @@ import java.time.InstantSource;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -24,6 +26,8 @@ import pl.aiwcorpo.mcp.platform.manifest.ManifestGenerator;
 @EnableConfigurationProperties(ConnectorSettings.class)
 class ConnectorConfiguration {
 
+    private static final Logger LOG = LoggerFactory.getLogger(ConnectorConfiguration.class);
+
     @Bean
     TrustedAuthorities trustedAuthorities(ConnectorSettings settings) {
         return new TrustedAuthorities(settings.trustedCas());
@@ -36,7 +40,9 @@ class ConnectorConfiguration {
 
     @Bean(destroyMethod = "close")
     CatalogService catalogService(ConnectorAdmission admission, @Value("${aiwcorpo.mcp.platform.manifest.version}") String version) {
-        return new CatalogService(new CatalogBuilder(admission, InstantSource.system(), version, ManifestGenerator.CONTRACTS_VERSION),
+        // The manifest of a foreign server carries the version of that server; this is the one place that says which connector build runs.
+        LOG.info("event=connector_version version={} contractsVersion={}", version, ManifestGenerator.CONTRACTS_VERSION);
+        return new CatalogService(new CatalogBuilder(admission, InstantSource.system(), ManifestGenerator.CONTRACTS_VERSION),
                 InstantSource.system());
     }
 

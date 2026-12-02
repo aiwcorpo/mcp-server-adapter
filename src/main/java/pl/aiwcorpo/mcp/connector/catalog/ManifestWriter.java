@@ -30,8 +30,11 @@ public final class ManifestWriter {
     private ManifestWriter() {
     }
 
-    /** @throws IllegalStateException when the manifest breaks a rule of the contract */
-    public static Catalog write(ServerConfig config, ForeignCatalog.Built built, String version, String contractsVersion, Instant builtAt,
+    /**
+     * @param serverVersion {@code serverInfo.version} of the foreign server, null when it is not known; see {@link ForeignVersion}
+     * @throws IllegalStateException when the manifest breaks a rule of the contract
+     */
+    public static Catalog write(ServerConfig config, ForeignCatalog.Built built, String serverVersion, String contractsVersion, Instant builtAt,
                                 String discovery) {
         ObjectNode credential = JSON.createObjectNode();
         ArrayNode accepted = credential.put("required", !config.auth().none()).putArray("acceptedTypes");
@@ -40,6 +43,7 @@ public final class ManifestWriter {
         }
         ObjectNode manifest = JSON.createObjectNode();
         manifest.put("serverId", config.serverId());
+        String version = ForeignVersion.of(serverVersion);
         manifest.put("version", version);
         manifest.put("contractsVersion", contractsVersion);
         manifest.put("system", config.system());
@@ -68,7 +72,7 @@ public final class ManifestWriter {
         if (!violations.isEmpty()) {
             throw new IllegalStateException("the manifest of " + config.serverId() + " breaks " + violations);
         }
-        return new Catalog(builtAt, Map.copyOf(entries), built.skipped(), manifest.toString(), discovery);
+        return new Catalog(builtAt, Map.copyOf(entries), built.skipped(), manifest.toString(), discovery, version);
     }
 
     private static List<ForeignTool> sorted(List<ForeignTool> tools) {

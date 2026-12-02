@@ -77,6 +77,8 @@ public class ForeignMcpClient {
     /** At most this many pages and entries of one list are read; what follows is dropped and the list is kept as far as it went. */
     public static final int MAX_LIST_PAGES = 20;
     public static final int MAX_LIST_ENTRIES = 500;
+    /** The version of the server is text of the server: only this much of it is read. */
+    public static final int MAX_REPORTED_VERSION = 64;
 
     private final HttpClient http;
     private final URI endpoint;
@@ -166,9 +168,20 @@ public class ForeignMcpClient {
         return builder.build();
     }
 
-    /** The tools the server lists, with the headers given (the discovery header, for the catalog). */
-    public List<ObjectNode> listTools(Map<String, String> headers) {
-        return list("tools/list", "tools", headers);
+    /**
+     * The tools the server lists and the version it reported in {@code serverInfo} of its initialize result, with the headers given (the
+     * discovery header, for the catalog).
+     *
+     * @param serverVersion the {@code serverInfo.version} as the server wrote it, cut to {@link #MAX_REPORTED_VERSION} characters; null when it
+     *                      reported none
+     */
+    public record ToolList(List<ObjectNode> tools, String serverVersion) {
+    }
+
+    public ToolList listTools(Map<String, String> headers) {
+        try (Session session = open(headers)) {
+            return new ToolList(list(session, "tools/list", "tools"), session.serverVersion);
+        }
     }
 
     /** What follows a page of a list: more pages, or the end of the list, or a cap that cuts it. */
@@ -193,27 +206,31 @@ public class ForeignMcpClient {
     /** One list of the server, page by page up to {@link #MAX_LIST_PAGES} pages and {@link #MAX_LIST_ENTRIES} entries. */
     public List<ObjectNode> list(String method, String key, Map<String, String> headers) {
         try (Session session = open(headers)) {
-            List<ObjectNode> entries = new ArrayList<>();
-            String cursor = null;
-            for (int page = 1; ; page++) {
-                ObjectNode params = JSON.createObjectNode();
-                if (cursor != null) {
-                    params.put("cursor", cursor);
+            return list(session, method, key);
+        }
+    }
+
+    private List<ObjectNode> list(Session session, String method, String key) {
+        List<ObjectNode> entries = new ArrayList<>();
+        String cursor = null;
+        for (int page = 1; ; page++) {
+            ObjectNode params = JSON.createObjectNode();
+            if (cursor != null) {
+                params.put("cursor", cursor);
+            }
+            JsonNode result = session.request(method, params);
+            JsonNode list = result.path(key);
+            if (!list.isArray()) {
+                throw new ForeignCallException(Kind.UNAVAILABLE, Reason.MALFORMED);
+            }
+            for (JsonNode entry : list) {
+                if (entry.isObject() && entries.size() < MAX_LIST_ENTRIES) {
+                    entries.add((ObjectNode) entry);
                 }
-                JsonNode result = session.request(method, params);
-                JsonNode list = result.path(key);
-                if (!list.isArray()) {
-                    throw new ForeignCallException(Kind.UNAVAILABLE, Reason.MALFORMED);
-                }
-                for (JsonNode entry : list) {
-                    if (entry.isObject() && entries.size() < MAX_LIST_ENTRIES) {
-                        entries.add((ObjectNode) entry);
-                    }
-                }
-                cursor = result.path("nextCursor").asString(null);
-                if (paging(page, entries.size(), cursor) != Paging.CONTINUE) {
-                    return entries;
-                }
+            }
+            cursor = result.path("nextCursor").asString(null);
+            if (paging(page, entries.size(), cursor) != Paging.CONTINUE) {
+                return entries;
             }
         }
     }
@@ -253,6 +270,9 @@ public class ForeignMcpClient {
                 throw new ForeignCallException(Kind.UNAVAILABLE, Reason.MALFORMED);
             }
             session.protocolVersion = version;
+            String reported = result.path("serverInfo").path("version").asString(null);
+            session.serverVersion = reported == null || reported.isBlank() ? null
+                    : reported.strip().substring(0, Math.min(reported.strip().length(), MAX_REPORTED_VERSION));
             session.notifyInitialized();
             return session;
         } catch (RuntimeException ex) {
@@ -272,6 +292,7 @@ public class ForeignMcpClient {
         private final long deadline = System.nanoTime() + requestTimeout.toNanos();
         private String sessionId;
         private String protocolVersion;
+        private String serverVersion;
         private int refusals;
 
         Session(Map<String, String> headers) {

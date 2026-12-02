@@ -16,6 +16,9 @@ mcp-server-adapter is now mcp-connector: one process in front of many foreign MC
   fragment and the IntelliJ run configurations are removed.
 - Migration: in the portal add the foreign server with the same data as the old container (take over the existing server to keep
   approved tools), approve the connection, then stop the old container. `deploy/README.md` has the steps.
+- The `version` of the manifest of a foreign server is the version that server reports in `serverInfo` of its initialize result, not the
+  version of the connector (which the portal showed next to the foreign server). A value that is no SemVer is written as
+  `0.0.0+<text>`, none as `0.0.0`. The connector's own version is in `serverInfo` of its MCP endpoint and in the start log.
 - Servers are configured by the gateway. The connector serves `/s/<serverId>/` for every server it holds a configuration for, accepts
   `POST` and `DELETE` of `/s/<serverId>/.well-known/mcp-connector-config`, keeps the configuration in memory (renewed by each push, dropped
   after 15 minutes, tombstone for 15 minutes after a `DELETE`), and answers a push with the acknowledgement: address rule, TLS handshake

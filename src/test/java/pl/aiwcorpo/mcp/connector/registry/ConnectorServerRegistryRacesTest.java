@@ -91,7 +91,7 @@ class ConnectorServerRegistryRacesTest {
     void aPushThatChangesNothingTheCatalogDependsOnKeepsTheLastCatalog() {
         ConnectorServerRegistry registry = registry(false);
         registry.acceptConfig(SERVER, 1, push(1));
-        Catalog built = new Catalog(Instant.parse("2026-11-29T10:00:00Z"), Map.of(), 0, "{}", "none");
+        Catalog built = new Catalog(Instant.parse("2026-11-29T10:00:00Z"), Map.of(), 0, "{}", "none", "1.0.0");
         registry.runtime(SERVER).orElseThrow().catalogBuilt(built);
 
         registry.acceptConfig(SERVER, 2, ConfigBodies.bytes(ConfigBodies.approved(
@@ -105,7 +105,7 @@ class ConnectorServerRegistryRacesTest {
     void aPushThatChangesTheUrlStartsWithoutACatalog() {
         ConnectorServerRegistry registry = registry(false);
         registry.acceptConfig(SERVER, 1, push(1));
-        registry.runtime(SERVER).orElseThrow().catalogBuilt(new Catalog(Instant.now(), Map.of(), 0, "{}", "none"));
+        registry.runtime(SERVER).orElseThrow().catalogBuilt(new Catalog(Instant.now(), Map.of(), 0, "{}", "none", "1.0.0"));
 
         registry.acceptConfig(SERVER, 2, ConfigBodies.bytes(ConfigBodies.of(SERVER, "wiki", ConfigBodies.CONFIG_ID, 2, "https://10.1.2.4/mcp", false)));
 

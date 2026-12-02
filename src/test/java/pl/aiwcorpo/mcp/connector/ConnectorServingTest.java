@@ -226,6 +226,45 @@ class ConnectorServingTest {
         assertThat(equal.at("/catalog/builtAt").isString()).isTrue();
     }
 
+    @Test
+    void theManifestCarriesTheVersionOfTheForeignServerAndNotTheOneOfTheConnector() throws Exception {
+        wiki.serverInfoVersion("2.3.28");
+        push(config(WIKI, "wiki", wiki));
+        pushPolicyData(WIKI, List.of(CLIENT));
+
+        JsonNode manifest = waitForManifest(WIKI);
+
+        assertThat(manifest.get("version").asString()).isEqualTo("2.3.28");
+        assertThat(ManifestRules.violations(manifest.toString())).isEmpty();
+        JsonNode initialize = rpc(WIKI, "initialize", "{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{}}", user(WIKI), Map.of());
+        assertThat(initialize.at("/result/serverInfo/name").asString()).isEqualTo("mcp-connector");
+        assertThat(initialize.at("/result/serverInfo/version").asString()).isNotEqualTo("2.3.28").isNotEmpty();
+    }
+
+    @Test
+    void aVersionThatIsNoSemVerStillGivesAManifestTheContractAccepts() throws Exception {
+        wiki.serverInfoVersion("2024.11.05 (nightly)");
+        push(config(WIKI, "wiki", wiki));
+        pushPolicyData(WIKI, List.of(CLIENT));
+
+        JsonNode manifest = waitForManifest(WIKI);
+
+        assertThat(manifest.get("version").asString()).isEqualTo("0.0.0+2024.11.05--nightly-");
+        assertThat(ManifestRules.violations(manifest.toString())).isEmpty();
+    }
+
+    @Test
+    void aServerThatReportsNoVersionIsZeroZeroZero() throws Exception {
+        wiki.serverInfoVersion(null);
+        push(config(WIKI, "wiki", wiki));
+        pushPolicyData(WIKI, List.of(CLIENT));
+
+        JsonNode manifest = waitForManifest(WIKI);
+
+        assertThat(manifest.get("version").asString()).isEqualTo("0.0.0");
+        assertThat(ManifestRules.violations(manifest.toString())).isEmpty();
+    }
+
     private static JsonNode tool(JsonNode manifest, String name) {
         for (JsonNode tool : manifest.get("tools")) {
             if (tool.get("name").asString().equals(name)) {

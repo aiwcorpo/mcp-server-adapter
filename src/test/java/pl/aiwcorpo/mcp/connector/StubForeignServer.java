@@ -83,6 +83,7 @@ public final class StubForeignServer implements AutoCloseable {
     private final AtomicInteger peakInFlight = new AtomicInteger();
     private volatile String requiredHeader = "Authorization";
     private volatile boolean setCookie;
+    private volatile String serverInfoVersion = "1";
     private volatile String serverRequestMethod;
     private volatile int serverRequestCount = 1;
     private volatile long callDelayMillis;
@@ -151,6 +152,12 @@ public final class StubForeignServer implements AutoCloseable {
     /** Sets a cookie in the answer to {@code initialize}, to see that it is never sent back. */
     public StubForeignServer setCookie(boolean value) {
         this.setCookie = value;
+        return this;
+    }
+
+    /** The {@code serverInfo.version} of the initialize result; null leaves it out. */
+    public StubForeignServer serverInfoVersion(String value) {
+        this.serverInfoVersion = value;
         return this;
     }
 
@@ -309,7 +316,10 @@ public final class StubForeignServer implements AutoCloseable {
                     ObjectNode result = JSON.createObjectNode();
                     result.put("protocolVersion", "2025-06-18");
                     result.putObject("capabilities").putObject("tools");
-                    result.putObject("serverInfo").put("name", "stub").put("version", "1");
+                    ObjectNode info = result.putObject("serverInfo").put("name", "stub");
+                    if (serverInfoVersion != null) {
+                        info.put("version", serverInfoVersion);
+                    }
                     respond(exchange, request, result.toString());
                 }
                 case "notifications/initialized" -> exchange.sendResponseHeaders(202, -1);

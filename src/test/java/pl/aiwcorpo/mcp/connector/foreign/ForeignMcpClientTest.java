@@ -55,10 +55,25 @@ class ForeignMcpClientTest {
     void listsToolsFromAnEventStreamAndFromPlainJson(boolean eventStream) {
         stub.eventStream(eventStream);
 
-        List<ObjectNode> tools = client().listTools(token("Token discovery"));
+        ForeignMcpClient.ToolList listed = client().listTools(token("Token discovery"));
 
-        assertThat(tools).extracting(tool -> tool.get("name").asString()).contains("jira_get_issue", "jira_search");
+        assertThat(listed.tools()).extracting(tool -> tool.get("name").asString()).contains("jira_get_issue", "jira_search");
         assertThat(stub.authorizations()).isNotEmpty().allMatch("Token discovery"::equals);
+    }
+
+    @Test
+    void readsTheVersionTheServerReportsAndCutsIt() {
+        stub.serverInfoVersion("2.3.28");
+        assertThat(client().listTools(token("Token discovery")).serverVersion()).isEqualTo("2.3.28");
+
+        stub.serverInfoVersion("x".repeat(500));
+        assertThat(client().listTools(token("Token discovery")).serverVersion()).hasSize(ForeignMcpClient.MAX_REPORTED_VERSION);
+
+        stub.serverInfoVersion(null);
+        assertThat(client().listTools(token("Token discovery")).serverVersion()).isNull();
+
+        stub.serverInfoVersion("   ");
+        assertThat(client().listTools(token("Token discovery")).serverVersion()).isNull();
     }
 
     @ParameterizedTest
