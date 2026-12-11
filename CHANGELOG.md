@@ -5,8 +5,11 @@ Format: SemVer versions, newest first.
 ## Unreleased (3.0.0)
 
 mcp-server-adapter is now mcp-connector: one process in front of many foreign MCP servers instead of one container per server. Built on
-`mcp-platform-starter` 5.2.0 in multi-server mode and `mcp-contracts` 9.0.0.
+`mcp-platform-starter` 5.1.0 in multi-server mode and `mcp-contracts` 9.0.0. Needs gateway 3.0.0 and starter 5.1.0.
 
+- Agents: the gateway's `allowedAgentClients` in the policy data and `pty` in the internal JWT are judged by the starter for every foreign
+  server: an agent or delegated call needs its client in `allowedAgentClients`, a human call in `allowedClients`, and a refused caller never
+  reaches the foreign server. Covered by a connector test.
 - Renamed: artifact `mcp-connector`, Java package `pl.aiwcorpo.mcp.connector`, image `ghcr.io/aiwcorpo/mcp-connector`, Compose service
   and env file `mcp-connector`, metric `mcp_connector_foreign_failures_total`.
 - Breaking: the single-server mode configured from environment variables is gone. `MCP_SERVER_ID`, `MCP_FOREIGN_URL`,

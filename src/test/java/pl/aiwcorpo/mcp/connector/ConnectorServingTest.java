@@ -152,7 +152,12 @@ class ConnectorServingTest {
     }
 
     private void pushPolicyData(String server, List<String> clients) throws Exception {
-        String body = "{\"revision\":" + REVISION + ",\"scopeMapping\":[],\"overrides\":[],\"allowedClients\":" + JSON.writeValueAsString(clients) + "}";
+        pushPolicyData(server, clients, null);
+    }
+
+    private void pushPolicyData(String server, List<String> clients, List<String> agentClients) throws Exception {
+        String agents = agentClients == null ? "" : ",\"allowedAgentClients\":" + JSON.writeValueAsString(agentClients);
+        String body = "{\"revision\":" + REVISION + ",\"scopeMapping\":[],\"overrides\":[],\"allowedClients\":" + JSON.writeValueAsString(clients) + agents + "}";
         HttpResponse<String> response = send("POST", "/s/" + server + "/.well-known/mcp-policy-data",
                 GATEWAY.service().use("policy-data").audience(server).policyRevision(REVISION).mint().headers(), body.getBytes(StandardCharsets.UTF_8));
         assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
@@ -445,6 +450,38 @@ class ConnectorServingTest {
 
         assertThat(response.at("/result/isError").isMissingNode()).isTrue();
         assertThat(wiki.calls()).singleElement().satisfies(seen -> assertThat(seen.authorization()).isEqualTo("Token svc-token"));
+    }
+
+    @Test
+    void agentsAreJudgedByTheirOwnListAndNeverReachTheForeignServerOtherwise() throws Exception {
+        push(config(WIKI, "wiki", wiki));
+        pushPolicyData(WIKI, List.of(CLIENT), List.of("agent-reports"));
+        waitForManifest(WIKI);
+        String arguments = "{\"name\":\"get_issue\",\"arguments\":{\"issue_key\":\"ABC-1\"}}";
+        Map<String, String> credential = credential("alice-pat");
+        String actor = "{\"sub\":\"3b7e1f52-9c0a-4d6e-b8f4-71a2c5d90e13\",\"azp\":\"agent-reports\"}";
+
+        JsonNode agent = rpc(WIKI, "tools/call", arguments, GATEWAY.user().audience(WIKI).client("agent-reports").policyRevision(REVISION)
+                .tool("get_issue").extraClaim("pty", "agent"), credential);
+        JsonNode delegated = rpc(WIKI, "tools/call", arguments, GATEWAY.user().audience(WIKI).client("agent-reports").policyRevision(REVISION)
+                .tool("get_issue").extraClaim("pty", "delegated").extraClaim("act", JSON.readValue(actor, Map.class)), credential);
+        assertThat(agent.at("/result/isError").isMissingNode()).as(agent.toString()).isTrue();
+        assertThat(delegated.at("/result/isError").isMissingNode()).as(delegated.toString()).isTrue();
+        assertThat(wiki.calls()).hasSize(2);
+
+        JsonNode unlisted = rpc(WIKI, "tools/call", arguments, GATEWAY.user().audience(WIKI).client("agent-other").policyRevision(REVISION)
+                .tool("get_issue").extraClaim("pty", "agent"), credential);
+        JsonNode humanClientAsAgent = rpc(WIKI, "tools/call", arguments, GATEWAY.user().audience(WIKI).client(CLIENT).policyRevision(REVISION)
+                .tool("get_issue").extraClaim("pty", "agent"), credential);
+        JsonNode agentClientAsHuman = rpc(WIKI, "tools/call", arguments, GATEWAY.user().audience(WIKI).client("agent-reports")
+                .policyRevision(REVISION).tool("get_issue"), credential);
+        assertThat(unlisted.toString()).contains("access_denied");
+        assertThat(humanClientAsAgent.toString()).contains("access_denied");
+        assertThat(agentClientAsHuman.toString()).contains("access_denied");
+        assertThat(wiki.calls()).as("a refused caller never reaches the foreign server").hasSize(2);
+
+        assertThat(call(WIKI, "get_issue", "{\"issue_key\":\"ABC-1\"}", credential).at("/result/isError").isMissingNode()).isTrue();
+        assertThat(wiki.calls()).hasSize(3);
     }
 
     @Test
