@@ -6,7 +6,10 @@ The connector of foreign MCP servers as a container. It runs on any host that th
 
 - Docker Engine with Compose v2.20 or newer, 1 GiB of memory.
 - The domain of the platform, from its operator. This host must reach `https://<platform>` on port 443.
-- The platform must reach this host on port 8443.
+- The platform must reach this host on port 8443, and nothing else should: the manifest of each server
+  (`/s/<serverId>/.well-known/mcp-manifest`: server id, version and every tool definition) is served there without a token. Limit the
+  port to the gateway with the host firewall, or publish it on one address with `MCP_PUBLISH_ADDRESS` in a `.env` file next to
+  `compose.yaml`.
 - A network that the connector shares with the foreign servers and nothing else. The servers receive the credential of the calling user.
 
 ## Install
@@ -46,7 +49,7 @@ The connector generates its certificate on the first start and keeps it in the `
 docker compose ps
 ```
 
-Expected: `mcp-connector` is `healthy`. Every path except `/actuator/health` answers 401 without a token from the gateway.
+Expected: `mcp-connector` is `healthy`. Every path except `/actuator/health` and `GET /s/<serverId>/.well-known/mcp-manifest` answers 401 without a token from the gateway.
 
 ## Add a foreign server
 

@@ -453,6 +453,21 @@ class ConnectorServingTest {
     }
 
     @Test
+    void aCredentialOfATypeTheServerDoesNotAcceptIsNotForwarded() throws Exception {
+        connect(WIKI, "wiki", wiki);
+        assertThat(waitForManifest(WIKI).at("/credential/acceptedTypes/0").asString()).isEqualTo("user-secret");
+
+        JsonNode wrongType = call(WIKI, "get_issue", "{\"issue_key\":\"ABC-1\"}",
+                Map.of("X-MCP-Credential", "Bearer shared-service-pat", "X-MCP-Credential-Type", "service-account"));
+        JsonNode noType = call(WIKI, "get_issue", "{\"issue_key\":\"ABC-1\"}", Map.of("X-MCP-Credential", "Bearer shared-service-pat"));
+
+        assertThat(errorOf(wrongType).get("error").asString()).isEqualTo("internal_error");
+        assertThat(errorOf(noType).get("error").asString()).isEqualTo("internal_error");
+        assertThat(wiki.calls()).isEmpty();
+        assertThat(wiki.authorizations()).noneMatch(value -> value.contains("shared-service-pat"));
+    }
+
+    @Test
     void agentsAreJudgedByTheirOwnListAndNeverReachTheForeignServerOtherwise() throws Exception {
         push(config(WIKI, "wiki", wiki));
         pushPolicyData(WIKI, List.of(CLIENT), List.of("agent-reports"));

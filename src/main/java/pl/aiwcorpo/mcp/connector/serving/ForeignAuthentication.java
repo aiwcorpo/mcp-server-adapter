@@ -3,13 +3,17 @@ package pl.aiwcorpo.mcp.connector.serving;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import pl.aiwcorpo.mcp.connector.foreign.ForeignCallException;
 import pl.aiwcorpo.mcp.connector.foreign.ForeignCallException.Kind;
 import pl.aiwcorpo.mcp.connector.foreign.ForeignCallException.Reason;
 import pl.aiwcorpo.mcp.connector.headers.HeaderTemplate;
 import pl.aiwcorpo.mcp.connector.registry.ServerConfig;
 import pl.aiwcorpo.mcp.platform.security.BackendCredential;
+import pl.aiwcorpo.mcp.platform.security.CredentialContext;
 import pl.aiwcorpo.mcp.platform.security.CredentialRequiredException;
+import pl.aiwcorpo.mcp.platform.security.CredentialTypeCheck;
 
 /**
  * The authentication modes the connector can put on a call to a foreign server. A mode is one {@link Mode}. Every mode with a credential gets it
@@ -20,6 +24,8 @@ import pl.aiwcorpo.mcp.platform.security.CredentialRequiredException;
  * line in {@link #standard()}.
  */
 final class ForeignAuthentication {
+
+    private static final Logger LOG = LoggerFactory.getLogger(ForeignAuthentication.class);
 
     /** One way of authenticating: the header a call carries, from the credential the gateway sent with it. */
     interface Mode {
@@ -45,6 +51,15 @@ final class ForeignAuthentication {
         Mode mode = modes.get(config.auth().mode());
         if (mode == null) {
             throw new ForeignCallException(Kind.INTERNAL, Reason.AUTH_MODE_UNSUPPORTED);
+        }
+        // The manifest of the server promises its mode as the only accepted credential type, and the starter compares X-MCP-Credential-Type
+        // with it only in its policy, which the connector receiver mode does not run. A mode without a credential keeps its own rule (NoHeader).
+        if (!config.auth().none()
+                && !CredentialTypeCheck.admits(CredentialContext.credentialSent(), CredentialContext.typeHeader().orElse(null),
+                        List.of(config.auth().mode()))) {
+            LOG.error("event=credential_type_mismatch serverId={} accepted={} header_present={}", config.serverId(), config.auth().mode(),
+                    CredentialContext.typeHeader().isPresent());
+            throw new ForeignCallException(Kind.INTERNAL, Reason.CREDENTIAL_TYPE_NOT_ACCEPTED);
         }
         return mode.headers(config.auth(), credential, config.system());
     }

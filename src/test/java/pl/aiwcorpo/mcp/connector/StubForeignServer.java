@@ -68,7 +68,9 @@ public final class StubForeignServer implements AutoCloseable {
     private final List<Call> calls = new CopyOnWriteArrayList<>();
     private final List<String> authorizations = new CopyOnWriteArrayList<>();
     private final List<String> deletes = new CopyOnWriteArrayList<>();
+    private final List<String> unexpectedMethods = new CopyOnWriteArrayList<>();
     private final AtomicInteger sessions = new AtomicInteger();
+    private volatile boolean advertisePrimitives;
     private volatile List<ObjectNode> tools = List.of();
     private volatile boolean eventStream = true;
     private volatile boolean requireAuthorization = true;
@@ -89,6 +91,7 @@ public final class StubForeignServer implements AutoCloseable {
     private volatile long callDelayMillis;
     private volatile int pageSize;
     private volatile String callRequiredHeader;
+    private volatile DeleteAnswer deleteAnswer = DeleteAnswer.AT_ONCE;
 
     /** How the stub treats an event stream: normally, or never sends the response, or sends it and keeps the stream open. */
     public enum Stream {
@@ -96,6 +99,13 @@ public final class StubForeignServer implements AutoCloseable {
         SILENT_FOR_EVER,
         TRICKLE_FOR_EVER,
         OPEN_AFTER_RESPONSE
+    }
+
+    /** How the stub answers the DELETE that ends a session: at once, or with headers and then a body that does not end. */
+    public enum DeleteAnswer {
+        AT_ONCE,
+        OPEN_FOR_EVER,
+        TRICKLE_FOR_EVER
     }
 
     public StubForeignServer() {
@@ -209,6 +219,15 @@ public final class StubForeignServer implements AutoCloseable {
         return this;
     }
 
+    /**
+     * Makes {@code initialize} declare resources, prompts, completions and logging next to tools, the way a server with more than
+     * tools does. Survives {@link #reset()}: it describes the server, not one test.
+     */
+    public StubForeignServer advertisePrimitives(boolean value) {
+        this.advertisePrimitives = value;
+        return this;
+    }
+
     public StubForeignServer eventStream(boolean value) {
         this.eventStream = value;
         return this;
@@ -234,6 +253,11 @@ public final class StubForeignServer implements AutoCloseable {
         return this;
     }
 
+    public StubForeignServer deleteAnswer(DeleteAnswer value) {
+        this.deleteAnswer = value;
+        return this;
+    }
+
     public StubForeignServer redirectCallsTo(String location) {
         this.redirectTo = location;
         return this;
@@ -246,6 +270,11 @@ public final class StubForeignServer implements AutoCloseable {
     /** The Authorization header of every request, the discovery ones included. */
     public List<String> authorizations() {
         return List.copyOf(authorizations);
+    }
+
+    /** Methods the adapter sent that the stub does not serve: anything beyond initialize, tools/list and tools/call. */
+    public List<String> unexpectedMethods() {
+        return List.copyOf(unexpectedMethods);
     }
 
     public List<String> deletedSessions() {
@@ -268,6 +297,7 @@ public final class StubForeignServer implements AutoCloseable {
         redirectTo = null;
         stream = Stream.NORMAL;
         sessionIdToSend = null;
+        deleteAnswer = DeleteAnswer.AT_ONCE;
     }
 
     private void handle(HttpExchange exchange) throws IOException {
@@ -287,7 +317,11 @@ public final class StubForeignServer implements AutoCloseable {
                         Thread.currentThread().interrupt();
                     }
                 }
-                exchange.sendResponseHeaders(200, -1);
+                if (deleteAnswer == DeleteAnswer.AT_ONCE) {
+                    exchange.sendResponseHeaders(200, -1);
+                } else {
+                    holdDeleteOpen(exchange);
+                }
                 return;
             }
             byte[] raw = exchange.getRequestBody().readAllBytes();
@@ -315,7 +349,14 @@ public final class StubForeignServer implements AutoCloseable {
                             sessionIdToSend != null ? sessionIdToSend : "stub-session-" + sessions.incrementAndGet());
                     ObjectNode result = JSON.createObjectNode();
                     result.put("protocolVersion", "2025-06-18");
-                    result.putObject("capabilities").putObject("tools");
+                    ObjectNode capabilities = result.putObject("capabilities");
+                    capabilities.putObject("tools");
+                    if (advertisePrimitives) {
+                        capabilities.putObject("resources");
+                        capabilities.putObject("prompts");
+                        capabilities.putObject("completions");
+                        capabilities.putObject("logging");
+                    }
                     ObjectNode info = result.putObject("serverInfo").put("name", "stub");
                     if (serverInfoVersion != null) {
                         info.put("version", serverInfoVersion);
@@ -334,7 +375,10 @@ public final class StubForeignServer implements AutoCloseable {
                     respond(exchange, request, result.toString());
                 }
                 case "tools/call" -> call(exchange, request, authorization);
-                default -> send(exchange, 400, "application/json", "{}");
+                default -> {
+                    unexpectedMethods.add(method);
+                    send(exchange, 400, "application/json", "{}");
+                }
             }
         }
     }
@@ -376,6 +420,23 @@ public final class StubForeignServer implements AutoCloseable {
             return;
         }
         respond(exchange, request, reply.body());
+    }
+
+    private void holdDeleteOpen(HttpExchange exchange) throws IOException {
+        exchange.sendResponseHeaders(200, 0);
+        OutputStream out = exchange.getResponseBody();
+        try {
+            // Bounded, so a test that fails does not leave the thread behind for the rest of the run.
+            for (int tick = 0; tick < 300; tick++) {
+                if (deleteAnswer == DeleteAnswer.TRICKLE_FOR_EVER) {
+                    out.write('x');
+                    out.flush();
+                }
+                Thread.sleep(100);
+            }
+        } catch (IOException | InterruptedException ex) {
+            // The client closed the connection: that is the end of the answer.
+        }
     }
 
     private void streamBadly(HttpExchange exchange, JsonNode request, Reply reply) throws IOException {

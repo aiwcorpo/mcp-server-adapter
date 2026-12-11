@@ -36,6 +36,28 @@ mcp-server-adapter is now mcp-connector: one process in front of many foreign MC
   no redirects, no cookies, a TLS context per server, nothing of the gateway request forwarded. Per-server limits (concurrent calls, timeout,
   response size) keep one server from starving the others.
 - Not served yet: resources, resource templates and prompts of foreign servers (`-32601`; no entry for them in the catalog).
+- Hardening of 2.1.0, carried over to the connector: the request body is capped at 1 MB and the request threads at 100
+  (`application.yml`); a foreign pattern is kept only when it passes the contracts' linear-time grammar and has no repeated group that
+  repeats (the one form kept despite that is a separator-led group such as `-\d+(?:-\d+)*`); the DELETE that ends a
+  session is read only up to its status; Jackson 3.1.7, Tomcat 11.0.27, Spring 7.0.10 and the other overrides of 2.1.0 stay in `pom.xml`.
+- A call whose `X-MCP-Credential-Type` is not the authentication mode of the server (the one type its manifest accepts), or is missing,
+  is refused as `internal_error` with reason `credential_type_not_accepted` before anything is sent to the foreign server. A server with
+  mode `none` is not affected.
+- `deploy/compose.yaml` publishes port 8443 on `MCP_PUBLISH_ADDRESS` (default all addresses); the manifests are served without a token,
+  so limit the port to the gateway.
+
+## 2.1.0
+
+Hardening release: limits on request size, calls in flight and answer size, stricter checks of foreign schemas and credentials. Built on `mcp-platform-starter` 4.1.0 and `mcp-contracts` 7.2.0.
+
+- Cap the request body at 1 MB and the request threads at 100 (#5).
+- Bound foreign calls in flight and foreign answer tokens (#6).
+- Close the session DELETE's body as soon as its status arrives (#9).
+- Keep a foreign schema pattern only when it matches in linear time (#12).
+- Refuse a credential whose type the adapter does not accept (#11).
+- Raise Jackson 3.1.7, Tomcat 11.0.27, Spring 7.0.10 (#10).
+- Document the manifest open path and publishing the port on one address (#8); `deploy/compose.yaml` pins image tag 2.1.0.
+- The release workflow refuses a tag that is off main or whose version already exists (#7); the image stage checks its branch before entering its agent (#4).
 
 ## 2.0.0
 

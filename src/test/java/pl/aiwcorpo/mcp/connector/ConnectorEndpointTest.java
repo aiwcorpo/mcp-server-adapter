@@ -7,8 +7,12 @@ import com.networknt.schema.Schema;
 import com.networknt.schema.SchemaLocation;
 import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
+import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -156,6 +160,21 @@ class ConnectorEndpointTest {
     private String manifestStatusBody() throws Exception {
         HttpResponse<String> response = send("GET", "/s/" + SERVER + "/.well-known/mcp-manifest", Map.of(), null);
         return response.statusCode() + " " + response.body();
+    }
+
+    @Test
+    void aBodyAnnouncedAboveTheLimitIsRefusedWithoutWaitingForItsBytes() throws Exception {
+        try (Socket socket = new Socket("127.0.0.1", port)) {
+            socket.setSoTimeout(2000);
+            OutputStream out = socket.getOutputStream();
+            StringBuilder request = new StringBuilder("POST /s/" + SERVER + "/mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n");
+            GATEWAY.user().audience(SERVER).mint().headers().forEach((name, value) -> request.append(name).append(": ").append(value).append("\r\n"));
+            request.append("Content-Type: application/json\r\nContent-Length: 2097152\r\n\r\n");
+            out.write(request.toString().getBytes(StandardCharsets.US_ASCII));
+            out.flush();
+            String statusLine = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII)).readLine();
+            assertThat(statusLine).startsWith("HTTP/1.1 413");
+        }
     }
 
     private HttpResponse<String> mcp(Consumer<TestGateway.Token> token) throws Exception {

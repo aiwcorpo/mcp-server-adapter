@@ -2,6 +2,7 @@ package pl.aiwcorpo.mcp.connector.foreign;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 import java.net.URI;
 import java.time.Duration;
@@ -11,6 +12,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import pl.aiwcorpo.mcp.connector.Fixtures;
 import pl.aiwcorpo.mcp.connector.StubForeignServer;
@@ -166,6 +168,19 @@ class ForeignMcpClientTest {
                         ex -> assertThat(ex.kind()).isEqualTo(ForeignCallException.Kind.OVERSIZE));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void anAnswerWithMoreTokensThanTheTreeLimitIsMalformedThoughItsBytesFit(boolean eventStream) {
+        String content = "{}" + ",{}".repeat(200_000);
+        stub.eventStream(eventStream).onCall(call -> new Reply(200, "{\"content\":[" + content + "]}"));
+
+        assertThatThrownBy(() -> client().callTool("jira_get_issue", args(), token("Token a")))
+                .isInstanceOfSatisfying(ForeignCallException.class, ex -> {
+                    assertThat(ex.kind()).isEqualTo(ForeignCallException.Kind.UNAVAILABLE);
+                    assertThat(ex.reason()).isEqualTo(ForeignCallException.Reason.MALFORMED);
+                });
+    }
+
     @Test
     void aResponseWithMoreTokensThanTheParserAllowsIsMalformed() {
         stub.onCall(call -> new Reply(200, "{\"values\":[" + "0,".repeat(150_000) + "0]}"));
@@ -247,6 +262,19 @@ class ForeignMcpClientTest {
 
         assertThat(result.at("/content/0/text").asString()).isEqualTo("done");
         assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(3));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = StubForeignServer.DeleteAnswer.class, names = {"OPEN_FOR_EVER", "TRICKLE_FOR_EVER"})
+    void aSessionDeleteWhoseBodyNeverEndsDoesNotHoldTheCallOrTheToolList(StubForeignServer.DeleteAnswer answer) {
+        stub.deleteAnswer(answer).onCall(call -> Reply.text("done"));
+        ForeignMcpClient client = clientWithTimeout(Duration.ofSeconds(1));
+
+        JsonNode result = assertTimeoutPreemptively(Duration.ofSeconds(5),
+                () -> client.callTool("jira_get_issue", args(), token("Token a")));
+        assertThat(result.at("/content/0/text").asString()).isEqualTo("done");
+        assertThat(assertTimeoutPreemptively(Duration.ofSeconds(5), () -> client.listTools(token("Token discovery")))).isNotNull();
+        assertThat(stub.deletedSessions()).hasSize(2);
     }
 
     @Test
