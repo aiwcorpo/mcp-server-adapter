@@ -42,7 +42,7 @@
         <java.version>25</java.version>
         <maven.compiler.release>25</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <mcp-platform.version>5.2.0-p3k-SNAPSHOT</mcp-platform.version>
+        <mcp-platform.version>5.1.0-p3s-SNAPSHOT</mcp-platform.version>
     </properties>
 
     <dependencyManagement>
