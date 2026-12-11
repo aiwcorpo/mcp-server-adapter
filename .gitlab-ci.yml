@@ -22,7 +22,7 @@ verify:
     - ./mvnw -B verify
   artifacts:
     when: always
-    paths: [target/mcp-server-adapter.jar]
+    paths: [target/mcp-connector.jar]
     reports:
       junit: "target/surefire-reports/TEST-*.xml"
 
@@ -31,6 +31,6 @@ build-image:
   tags: [docker-socket]
   needs: [verify]
   script:
-    - docker build -t mcp-server-adapter:$CI_COMMIT_SHORT_SHA .
+    - docker build -t mcp-connector:$CI_COMMIT_SHORT_SHA .
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH

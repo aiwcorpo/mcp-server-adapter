@@ -1,21 +1,21 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Sidecar of a foreign MCP server (ws-13). Built on mcp-platform-starter: it takes traffic only from the gateway
-  (internal JWT), serves the manifest of the foreign server for the gateway to pull and forwards tools/call with the
-  credential of the calling user. One deployable artifact: target/mcp-server-adapter.jar.
+  Connector of foreign MCP servers. Built on mcp-platform-starter in multi-server mode: it takes traffic only from the gateway
+  (internal JWT), holds the configuration of each foreign server the gateway pushes, serves its manifest and forwards calls with the
+  credential of the calling user. One deployable artifact: target/mcp-connector.jar.
 -->
 <project xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
-    <groupId>pl.aiwcorpo.mcp.adapter</groupId>
-    <artifactId>mcp-server-adapter</artifactId>
-    <version>2.1.0</version>
+    <groupId>pl.aiwcorpo.mcp.connector</groupId>
+    <artifactId>mcp-connector</artifactId>
+    <version>3.0.0-SNAPSHOT</version>
     <packaging>jar</packaging>
-    <name>mcp-server-adapter</name>
-    <description>Sidecar that puts a foreign MCP server behind the platform gateway.</description>
-    <url>https://github.com/aiwcorpo/mcp-server-adapter</url>
+    <name>mcp-connector</name>
+    <description>Puts foreign MCP servers behind the platform gateway.</description>
+    <url>https://github.com/aiwcorpo/mcp-connector</url>
 
     <licenses>
         <license>
@@ -26,8 +26,8 @@
     </licenses>
 
     <scm>
-        <url>https://github.com/aiwcorpo/mcp-server-adapter</url>
-        <connection>scm:git:https://github.com/aiwcorpo/mcp-server-adapter.git</connection>
+        <url>https://github.com/aiwcorpo/mcp-connector</url>
+        <connection>scm:git:https://github.com/aiwcorpo/mcp-connector.git</connection>
     </scm>
 
     <!-- Must be the Spring Boot version mcp-platform-starter is built against. -->
@@ -42,7 +42,7 @@
         <java.version>25</java.version>
         <maven.compiler.release>25</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <mcp-platform.version>5.0.0</mcp-platform.version>
+        <mcp-platform.version>5.1.0-SNAPSHOT</mcp-platform.version>
         <!-- The versions Spring Boot 4.1.2 manages, raised here because the parent must stay at the starter's 4.1.0; drop them when the
              parent moves to 4.1.2 or newer. -->
         <jackson-bom.version>3.1.7</jackson-bom.version>
@@ -51,8 +51,6 @@
         <jackson-2-bom.version>2.21.7</jackson-2-bom.version>
         <netty.version>4.2.19.Final</netty.version>
         <log4j2.version>2.25.5</log4j2.version>
-        <!-- The test against the real mcp-atlassian image needs a container and a fake Jira on the host: profile real-image, see README. -->
-        <real.image.exclude>**/RealImage*</real.image.exclude>
     </properties>
 
     <dependencyManagement>
@@ -88,23 +86,20 @@
             <scope>test</scope>
         </dependency>
         <dependency>
+            <groupId>pl.aiwcorpo.mcp</groupId>
+            <artifactId>mcp-contracts</artifactId>
+            <classifier>test-vectors</classifier>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
             <scope>test</scope>
         </dependency>
     </dependencies>
 
-    <profiles>
-        <profile>
-            <id>real-image</id>
-            <properties>
-                <real.image.exclude>**/NoSuchTest</real.image.exclude>
-            </properties>
-        </profile>
-    </profiles>
-
     <build>
-        <finalName>mcp-server-adapter</finalName>
+        <finalName>mcp-connector</finalName>
         <plugins>
             <!-- Apache-2.0 asks for LICENSE and NOTICE inside every distributed jar. -->
             <plugin>
@@ -129,14 +124,6 @@
                         </configuration>
                     </execution>
                 </executions>
-            </plugin>
-            <plugin>
-                <artifactId>maven-surefire-plugin</artifactId>
-                <configuration>
-                    <excludes>
-                        <exclude>${real.image.exclude}</exclude>
-                    </excludes>
-                </configuration>
             </plugin>
             <plugin>
                 <groupId>org.springframework.boot</groupId>

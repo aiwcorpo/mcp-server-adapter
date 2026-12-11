@@ -2,20 +2,49 @@
 
 Format: SemVer versions, newest first.
 
-## Unreleased
+## Unreleased (3.0.0)
 
-Receiver of `mcp-contracts` 8.0.0 (CC-258 ... CC-266), built on `mcp-platform-starter` 5.0.0. Step 3 of the CC-260 rollout: roll the adapter after the gateway
-that understands 8.0.0 and before emission of the new claims is switched on; the gateway sends `resource`, `pty`, `act` and `allowedAgentClients` only once the
-approved manifest says `contractsVersion` 8.0.0 (the manifest of the adapter now does), and the manifest hash of no tool changes.
+mcp-server-adapter is now mcp-connector: one process in front of many foreign MCP servers instead of one container per server. Built on
+`mcp-platform-starter` 5.1.0 in multi-server mode and `mcp-contracts` 9.0.0. Needs gateway 3.0.0 and starter 5.1.0.
 
-- Bump `mcp-platform.version` to 5.0.0. The adapter uses none of the public types that changed (`CallerContext`, `PolicyData`, `RequestBinding`), so no source change was needed.
-- The manifest carries `contractsVersion: "8.0.0"`.
-- Prompts of the foreign server are never exposed and resources only after classification (D7, not part of this round): the starter answers `resources/*`, `prompts/*`,
-  `completion/*` and `logging/*` with -32601 and no longer declares `logging`, whatever the foreign server declares. The manifest of an adapter may not carry prompts (schema, `maxItems: 0`).
-- Agent and delegated calls (`pty`, `act`) pass the token check and appear in the audit event as `principalType`, `actorSub` and `actorClient`; the sidecar checks neither `allowedClients`
-  (humans, unchanged since starter 4.0) nor `allowedAgentClients`: in adapter receiver mode the starter's `AdapterPolicyDataEndpoint` keeps only the revision and
-  `ResourcePolicy` is not built, so the gateway is the only gate on the AI client.
-- `LocalGateway` and the docs refer to `mcp-platform-test` 5.0.0.
+- Agents: the gateway's `allowedAgentClients` in the policy data and `pty` in the internal JWT are judged by the starter for every foreign
+  server: an agent or delegated call needs its client in `allowedAgentClients`, a human call in `allowedClients`, and a refused caller never
+  reaches the foreign server. Covered by a connector test.
+- Renamed: artifact `mcp-connector`, Java package `pl.aiwcorpo.mcp.connector`, image `ghcr.io/aiwcorpo/mcp-connector`, Compose service
+  and env file `mcp-connector`, metric `mcp_connector_foreign_failures_total`.
+- Breaking: the single-server mode configured from environment variables is gone. `MCP_SERVER_ID`, `MCP_FOREIGN_URL`,
+  `MCP_FOREIGN_PATH`, `MCP_FOREIGN_AUTHORIZATION_FORMAT`, `MCP_FOREIGN_DISCOVERY_AUTHORIZATION`, `MCP_FOREIGN_STARTUP_WAIT`,
+  `MCP_FOREIGN_SSL_BUNDLE`, `MCP_FOREIGN_ALLOW_PLAIN_HTTP`, `MCP_ADAPTER_TOOLS_INCLUDE`, `MCP_ADAPTER_STRIP_PREFIX`,
+  `MCP_ACCEPTED_CREDENTIAL_TYPES`, `MCP_MANIFEST_OUTPUT_FILE`, `MCP_REDIS_*` and `MCP_PAGING_CURSOR_KEY` are not read. The Compose demo
+  fragment and the IntelliJ run configurations are removed.
+- Migration: in the portal add the foreign server with the same data as the old container (take over the existing server to keep
+  approved tools), approve the connection, then stop the old container. `deploy/README.md` has the steps.
+- The `version` of the manifest of a foreign server is the version that server reports in `serverInfo` of its initialize result, not the
+  version of the connector (which the portal showed next to the foreign server). A value that is no SemVer is written as
+  `0.0.0+<text>`, none as `0.0.0`. The connector's own version is in `serverInfo` of its MCP endpoint and in the start log.
+- Servers are configured by the gateway. The connector serves `/s/<serverId>/` for every server it holds a configuration for, accepts
+  `POST` and `DELETE` of `/s/<serverId>/.well-known/mcp-connector-config`, keeps the configuration in memory (renewed by each push, dropped
+  after 15 minutes, tombstone for 15 minutes after a `DELETE`), and answers a push with the acknowledgement: address rule, TLS handshake
+  with the foreign server and its certificate, `trustDigest` of `MCP_CONNECTOR_TRUSTED_CAS`.
+- `MCP_GATEWAY_JWKS_URI`, `MCP_GATEWAY_ISSUER`, `MCP_CONNECT_URL` and the `MCP_TLS_*` and `MCP_PLAIN_HTTP` settings keep their meaning.
+- New variables: `MCP_CONNECTOR_REFUSED_ADDRESSES`, `MCP_CONNECTOR_TRUSTED_CAS`, `MCP_CONNECTOR_MAX_IN_FLIGHT`,
+  `MCP_CONNECTOR_MAX_IN_FLIGHT_BYTES`. Exactly one replica.
+- Catalog: after each accepted push the connector reads `tools/list` of the foreign server (20 pages, 500 entries at most), bounds the
+  schemas, and serves the manifest per server from it (`source: adapter`, hint annotations, definition hashes); refreshed every 300 s, the last
+  good one kept. Until it is built the manifest answers `503 catalog_pending`.
+- `tools/call` is forwarded to the foreign server with the credential in the header of the configured template: one session per call,
+  no redirects, no cookies, a TLS context per server, nothing of the gateway request forwarded. Per-server limits (concurrent calls, timeout,
+  response size) keep one server from starving the others.
+- Not served yet: resources, resource templates and prompts of foreign servers (`-32601`; no entry for them in the catalog).
+- Hardening of 2.1.0, carried over to the connector: the request body is capped at 1 MB and the request threads at 100
+  (`application.yml`); a foreign pattern is kept only when it passes the contracts' linear-time grammar and has no repeated group that
+  repeats (the one form kept despite that is a separator-led group such as `-\d+(?:-\d+)*`); the DELETE that ends a
+  session is read only up to its status; Jackson 3.1.7, Tomcat 11.0.27, Spring 7.0.10 and the other overrides of 2.1.0 stay in `pom.xml`.
+- A call whose `X-MCP-Credential-Type` is not the authentication mode of the server (the one type its manifest accepts), or is missing,
+  is refused as `internal_error` with reason `credential_type_not_accepted` before anything is sent to the foreign server. A server with
+  mode `none` is not affected.
+- `deploy/compose.yaml` publishes port 8443 on `MCP_PUBLISH_ADDRESS` (default all addresses); the manifests are served without a token,
+  so limit the port to the gateway.
 
 ## 2.1.0
 

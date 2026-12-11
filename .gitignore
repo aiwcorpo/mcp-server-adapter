@@ -13,7 +13,7 @@ target/
 *.key
 *.crt
 *.env
-!deploy/mcp-adapter.env
+!deploy/mcp-connector.env
 # Logs and local caches
 *.log
 .m2/

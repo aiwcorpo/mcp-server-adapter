@@ -1,4 +1,4 @@
-# Publishes a tagged release as an image on ghcr.io (ghcr.io/aiwcorpo/mcp-server-adapter:<version>) and attaches a CycloneDX SBOM
+# Publishes a tagged release as an image on ghcr.io (ghcr.io/aiwcorpo/mcp-connector:<version>) and attaches a CycloneDX SBOM
 # to the GitHub Release. Runs only on a v* tag; nothing is published from branches. Not run yet: the repository and the
 # organization packages do not exist at the time of writing.
 #
@@ -47,7 +47,7 @@ jobs:
         run: ./mvnw -B -DskipTests package org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeAggregateBom -Dcyclonedx.skipNotDeployed=false
       - name: Build the image and save it
         run: |
-          image="ghcr.io/aiwcorpo/mcp-server-adapter:${GITHUB_REF_NAME#v}"
+          image="ghcr.io/aiwcorpo/mcp-connector:${GITHUB_REF_NAME#v}"
           docker build -t "$image" .
           mkdir -p out
           docker save "$image" -o out/image.tar
@@ -82,7 +82,7 @@ jobs:
           test -f image.tar
       - name: Push the image
         run: |
-          image="ghcr.io/aiwcorpo/mcp-server-adapter:${GITHUB_REF_NAME#v}"
+          image="ghcr.io/aiwcorpo/mcp-connector:${GITHUB_REF_NAME#v}"
           docker load -i out/image.tar
           echo "$REGISTRY_TOKEN" | docker login ghcr.io -u "$REGISTRY_USER" --password-stdin
           # A published version is immutable (SECURITY.md): a tag pushed again must not replace the image.
